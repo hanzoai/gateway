@@ -2,7 +2,10 @@
 
 ## Reporting a vulnerability
 
-Email security@hanzo.ai with details. Encrypt with our PGP key (fingerprint TBD).
+Report vulnerabilities privately through either channel:
+
+- **Email (PGP-encrypted):** Send details to [security@hanzo.ai](mailto:security@hanzo.ai) encrypted with our official OpenPGP key at [`https://hanzo.ai/.well-known/pgp-key.txt`](https://hanzo.ai/.well-known/pgp-key.txt) (Key ID `CD997C8ABC55F93B`, fingerprint `F6FC 5F62 44E9 2310 E219 2239 CD99 7C8A BC55 F93B`, also published via RFC 9116 at [`https://hanzo.ai/.well-known/security.txt`](https://hanzo.ai/.well-known/security.txt)).
+- **GitHub Security Advisories:** Submit a private report directly at [`https://github.com/hanzoai/gateway/security/advisories/new`](https://github.com/hanzoai/gateway/security/advisories/new).
 
 We respond within 48 hours. Critical issues receive same-day acknowledgment.
 
