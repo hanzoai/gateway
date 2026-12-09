@@ -195,3 +195,7 @@ Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 The service-assembly layer derives from upstream Apache-2.0 projects and is
 built on the [Lura](https://github.com/luraproject/lura) framework. The
 authoritative attributions are preserved verbatim in [NOTICE](NOTICE).
+
+## Hanzo Consensus architecture
+
+Deploy Gateway as an independently scalable stateless API trust boundary before Cloud. Ingress owns network routing and failover; Cloud owns plugin API routes; Hanzo Consensus owns writer grants. Preserve existing in-process compatibility pending qualification. See [HIP-0125](https://github.com/hanzoai/hips/blob/main/HIPs/hip-0125-consensus-plugin-placement-platform.md).
