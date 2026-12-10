@@ -3,10 +3,14 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hanzoai/ha"
 	luxlog "github.com/luxfi/log"
 	zaplib "github.com/luxfi/zap"
 )
@@ -82,5 +86,98 @@ func TestProbes_OneAnswerEverywhere(t *testing.T) {
 	}
 	if ready.Status != "ready" || ready.Service != ServiceName {
 		t.Errorf("readyz: got %+v", ready)
+	}
+}
+
+type stubMembership struct {
+	self    string
+	members []ha.Member
+	err     error
+}
+
+func (s stubMembership) Self() string { return s.self }
+func (s stubMembership) Members(context.Context) ([]ha.Member, error) {
+	return s.members, s.err
+}
+
+func TestReadyz_HAMembershipReadiness(t *testing.T) {
+	t.Cleanup(func() { SetMembershipReadiness(nil) })
+
+	node := zaplib.NewNode(zaplib.NodeConfig{NodeID: "probes-ha-test", Port: 0, NoDiscovery: true})
+	if err := node.Start(); err != nil {
+		t.Fatalf("zap node start: %v", err)
+	}
+	t.Cleanup(node.Stop)
+
+	app, err := BuildApp(RouterDeps{Logger: luxlog.New("test"), ZAPNode: node})
+	if err != nil {
+		t.Fatalf("BuildApp: %v", err)
+	}
+
+	// 1. Healthy static membership returns 200 with self + member count.
+	SetMembershipReadiness(ha.Static("gw-1"))
+	resp, err := app.Fiber().Test(httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if err != nil {
+		t.Fatalf("/readyz static: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/readyz static: status %d want 200", resp.StatusCode)
+	}
+	var out ProbeOut
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.Status != "ready" || out.Self != "gw-1" || out.Members != 1 {
+		t.Fatalf("unexpected probe body: %+v", out)
+	}
+
+	// 2. Multi-replica cluster membership including self returns 200.
+	SetMembershipReadiness(stubMembership{
+		self: "gw-2",
+		members: []ha.Member{
+			{ID: "gw-1", Addr: "10.0.0.1:8080"},
+			{ID: "gw-2", Addr: "10.0.0.2:8080"},
+			{ID: "gw-3", Addr: "10.0.0.3:8080"},
+		},
+	})
+	resp, err = app.Fiber().Test(httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if err != nil {
+		t.Fatalf("/readyz cluster: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/readyz cluster: status %d want 200", resp.StatusCode)
+	}
+
+	// 3. Membership query error fails closed with 503.
+	SetMembershipReadiness(stubMembership{self: "gw-2", err: errors.New("quorum unreachable")})
+	resp, err = app.Fiber().Test(httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if err != nil {
+		t.Fatalf("/readyz err: %v", err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("/readyz err: status %d want 503", resp.StatusCode)
+	}
+
+	// 4. Empty membership fails closed with 503.
+	SetMembershipReadiness(stubMembership{self: "gw-2", members: nil})
+	resp, err = app.Fiber().Test(httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if err != nil {
+		t.Fatalf("/readyz empty: %v", err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("/readyz empty: status %d want 503", resp.StatusCode)
+	}
+
+	// 5. Membership excluding self (evicted replica) fails closed with 503.
+	SetMembershipReadiness(stubMembership{
+		self:    "gw-evicted",
+		members: []ha.Member{{ID: "gw-1"}, {ID: "gw-2"}},
+	})
+	resp, err = app.Fiber().Test(httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if err != nil {
+		t.Fatalf("/readyz evicted: %v", err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("/readyz evicted: status %d want 503", resp.StatusCode)
 	}
 }
