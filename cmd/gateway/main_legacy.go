@@ -54,6 +54,7 @@ func main() {
 	}()
 
 	gateway.RegisterEncoders()
+	gateway.InitMembershipReadinessFromEnv(os.Getenv("GATEWAY_NODE_ID"))
 
 	for key, alias := range aliases {
 		config.ExtraConfigAlias[alias] = key

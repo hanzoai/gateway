@@ -22,11 +22,14 @@
 package gateway
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/hanzoai/ha"
 
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
 	luragin "github.com/hanzoai/gateway/v2/internal/lura/router/gin"
@@ -156,3 +159,58 @@ func TestNewEngine_OperatorCanDisableFixedPathRedirect(t *testing.T) {
 		t.Errorf("with disable_redirect_fixed_path: status = %d, want 404", rec.Code)
 	}
 }
+
+func TestNewEngine_ReadyzHAMembershipReadiness(t *testing.T) {
+	t.Cleanup(func() { SetMembershipReadiness(nil) })
+	gin.SetMode(gin.TestMode)
+	e := NewEngine(config.ServiceConfig{}, luragin.EngineOptions{})
+
+	// Standalone default -> 200.
+	SetMembershipReadiness(nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("standalone /readyz: status=%d want 200", rec.Code)
+	}
+
+	// Healthy multi-replica membership including self -> 200 with self & members.
+	SetMembershipReadiness(stubMembership{
+		self: "gw-1",
+		members: []ha.Member{
+			{ID: "gw-1", Addr: "10.0.0.1:8080"},
+			{ID: "gw-2", Addr: "10.0.0.2:8080"},
+		},
+	})
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("healthy /readyz: status=%d want 200", rec.Code)
+	}
+	var out ProbeOut
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode /readyz: %v", err)
+	}
+	if out.Status != "ready" || out.Self != "gw-1" || out.Members != 2 {
+		t.Fatalf("unexpected /readyz body: %+v", out)
+	}
+
+	// Membership error -> fail closed 503.
+	SetMembershipReadiness(stubMembership{self: "gw-1", err: errors.New("quorum lost")})
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("error /readyz: status=%d want 503", rec.Code)
+	}
+
+	// Evicted self -> fail closed 503.
+	SetMembershipReadiness(stubMembership{
+		self:    "gw-evicted",
+		members: []ha.Member{{ID: "gw-1"}, {ID: "gw-2"}},
+	})
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("evicted /readyz: status=%d want 503", rec.Code)
+	}
+}
+

@@ -83,6 +83,10 @@ func main() {
 	logger := luxlog.New("service", "gateway")
 	cfg := loadConfig(logger)
 
+	if m := gateway.InitMembershipReadinessFromEnv(cfg.NodeID); m != nil {
+		logger.Info("ha membership readiness wired", "self", m.Self())
+	}
+
 	// startNode brings up the outbound ZAP node. Only a failure to start
 	// the node itself is fatal — that is a local resource error (port
 	// bind), not a dependency being absent. Reaching the cloud/base

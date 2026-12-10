@@ -71,6 +71,18 @@ func NewEngine(cfg config.ServiceConfig, opt luragin.EngineOptions) *gin.Engine 
 	engine.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
+	engine.GET("/readyz", func(c *gin.Context) {
+		out, err := EvaluateReadiness(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":  "not_ready",
+				"service": ServiceName,
+				"error":   err.Error(),
+			})
+			return
+		}
+		c.JSON(http.StatusOK, out)
+	})
 
 	// Panic recovery — must run FIRST so any downstream panic returns 500
 	// with CORS headers instead of crashing the connection (502 at ingress).
