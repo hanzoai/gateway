@@ -35,9 +35,29 @@ package gateway
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 
+	"github.com/hanzoai/ha"
 	"github.com/zap-proto/zip"
 )
+
+type membershipHolder struct {
+	m ha.Membership
+}
+
+var readinessMembership atomic.Pointer[membershipHolder]
+
+// SetMembershipReadiness binds an optional github.com/hanzoai/ha.Membership
+// source to the gateway's /readyz probe. When non-nil, /readyz fails closed
+// (HTTP 503) if cluster membership cannot be queried, is empty, or excludes
+// this replica's Self() identity. Passing nil restores standalone readiness.
+func SetMembershipReadiness(m ha.Membership) {
+	if m == nil {
+		readinessMembership.Store(nil)
+		return
+	}
+	readinessMembership.Store(&membershipHolder{m: m})
+}
 
 // ServiceName is what a probe calls this service. One constant, so the answer
 // is the same at all three mount points and an operator reading a probe body
@@ -58,6 +78,11 @@ type ProbeOut struct {
 	// the separate k8s health listener, because the listener is a deployment
 	// detail and the service is what the operator asked about.
 	Service string `json:"service"`
+	// Self is this replica's stable HA member ID when ha.Membership is wired.
+	Self string `json:"self,omitempty"`
+	// Members is the count of live cluster members observed by /readyz when
+	// ha.Membership is wired.
+	Members int `json:"members,omitempty"`
 }
 
 // Probes registers the liveness and readiness ops at the ROOT of app — where a
@@ -112,8 +137,40 @@ func healthz(context.Context, *ProbeIn) (*ProbeOut, error) {
 // alias because the deployment asks the two questions separately, and the day
 // this service acquires something to warm, the widening happens here and
 // nowhere else.
-func readyz(context.Context, *ProbeIn) (*ProbeOut, error) {
-	return &ProbeOut{Status: "ready", Service: ServiceName}, nil
+func readyz(ctx context.Context, _ *ProbeIn) (*ProbeOut, error) {
+	h := readinessMembership.Load()
+	if h == nil || h.m == nil {
+		return &ProbeOut{Status: "ready", Service: ServiceName}, nil
+	}
+
+	members, err := h.m.Members(ctx)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "ha membership unavailable: %v", err)
+	}
+	if len(members) == 0 {
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "ha membership empty")
+	}
+
+	self := h.m.Self()
+	if self != "" {
+		found := false
+		for _, m := range members {
+			if m.ID == self {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, zip.Errorf(http.StatusServiceUnavailable, "ha membership missing self %q", self)
+		}
+	}
+
+	return &ProbeOut{
+		Status:  "ready",
+		Service: ServiceName,
+		Self:    self,
+		Members: len(members),
+	}, nil
 }
 
 // MountMetrics registers /metrics, the ONE route in this repo that is
