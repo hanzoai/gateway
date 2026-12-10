@@ -195,3 +195,7 @@ Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 The service-assembly layer derives from upstream Apache-2.0 projects and is
 built on the [Lura](https://github.com/luraproject/lura) framework. The
 authoritative attributions are preserved verbatim in [NOTICE](NOTICE).
+
+## Hanzo HA & Quasar Consensus architecture
+
+Deploy Hanzo Gateway (`hanzoai/gateway`) as an independently scalable stateless API trust boundary before Cloud. Hanzo Ingress (`hanzoai/ingress`, retiring and absorbing `hanzo-ha-proxy`) owns L4/L7 network routing and protocol-aware failover; Cloud owns plugin API routes; Hanzo HA (`hanzoai/ha`, backed by native Quasar consensus from `github.com/luxfi/consensus/protocol/quasar`) is the single coordination authority owning writer grants and fencing epochs, with `hanzoai/kine` retained as the Kubernetes compatibility adapter. Rendezvous hashing in `hanzoai/ha` is for placement preferences only. Preserve existing in-process compatibility pending qualification. See [HIP-0125](https://github.com/hanzoai/hips/blob/main/HIPs/hip-0125-consensus-plugin-placement-platform.md) and [HIP-0520](https://github.com/hanzoai/hips/blob/main/HIPs/hip-0520-serving-topology.md).
