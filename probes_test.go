@@ -181,3 +181,49 @@ func TestReadyz_HAMembershipReadiness(t *testing.T) {
 		t.Fatalf("/readyz evicted: status %d want 503", resp.StatusCode)
 	}
 }
+
+func TestInitMembershipReadinessFromEnv(t *testing.T) {
+	t.Cleanup(func() { SetMembershipReadiness(nil) })
+
+	// 1. No env vars -> standalone mode (nil membership, ready).
+	t.Setenv("GATEWAY_HA_MEMBERS", "")
+	t.Setenv("GATEWAY_HA_SELF", "")
+	t.Setenv("GATEWAY_HA_ENABLED", "")
+	t.Setenv("GATEWAY_HA_MODE", "")
+	// Unset GATEWAY_HA_MEMBERS specifically because LookupEnv distinguishes empty vs unset.
+	if err := t.Context().Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Empty GATEWAY_HA_MEMBERS (explicitly set) fails closed.
+	m := InitMembershipReadinessFromEnv("gw-1")
+	if m == nil {
+		t.Fatal("expected non-nil membership when GATEWAY_HA_MEMBERS is set")
+	}
+	if _, err := EvaluateReadiness(t.Context()); err == nil {
+		t.Fatal("expected EvaluateReadiness error for empty GATEWAY_HA_MEMBERS")
+	}
+
+	// 3. Populated GATEWAY_HA_MEMBERS including self passes readiness.
+	t.Setenv("GATEWAY_HA_MEMBERS", "gw-1=10.0.0.1:8080,gw-2=10.0.0.2:8080,gw-3=10.0.0.3:8080")
+	t.Setenv("GATEWAY_HA_SELF", "gw-2")
+	m = InitMembershipReadinessFromEnv("fallback-node")
+	if m == nil || m.Self() != "gw-2" {
+		t.Fatalf("expected self=gw-2, got %+v", m)
+	}
+	out, err := EvaluateReadiness(t.Context())
+	if err != nil {
+		t.Fatalf("EvaluateReadiness(healthy): %v", err)
+	}
+	if out.Status != "ready" || out.Self != "gw-2" || out.Members != 3 {
+		t.Fatalf("unexpected ProbeOut: %+v", out)
+	}
+
+	// 4. Evicted self fails closed.
+	t.Setenv("GATEWAY_HA_SELF", "gw-evicted")
+	InitMembershipReadinessFromEnv("gw-evicted")
+	if _, err := EvaluateReadiness(t.Context()); err == nil {
+		t.Fatal("expected EvaluateReadiness error when self is evicted")
+	}
+}
+

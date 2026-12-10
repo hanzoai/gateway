@@ -34,7 +34,10 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"os"
+	"strings"
 	"sync/atomic"
 
 	"github.com/hanzoai/ha"
@@ -57,6 +60,78 @@ func SetMembershipReadiness(m ha.Membership) {
 		return
 	}
 	readinessMembership.Store(&membershipHolder{m: m})
+}
+
+type envStaticMembership struct {
+	self    string
+	members []ha.Member
+}
+
+func (e envStaticMembership) Self() string { return e.self }
+
+func (e envStaticMembership) Members(context.Context) ([]ha.Member, error) {
+	out := make([]ha.Member, len(e.members))
+	copy(out, e.members)
+	return out, nil
+}
+
+// InitMembershipReadinessFromEnv configures /readyz HA membership readiness
+// from environment variables and installs it via SetMembershipReadiness:
+//   - GATEWAY_HA_MEMBERS: comma-separated "id=addr" (or "id") peer list;
+//     /readyz fails closed (503) if empty or if self is evicted/absent.
+//   - GATEWAY_HA_SELF: explicit member ID (defaults to nodeID, GATEWAY_NODE_ID,
+//     or hostname).
+//   - GATEWAY_HA_ENABLED=true / GATEWAY_HA_MODE=static: enables ha.Static(self)
+//     when GATEWAY_HA_MEMBERS is unset.
+//
+// When none of these variables are set, readiness remains in standalone mode
+// (nil membership, always ready).
+func InitMembershipReadinessFromEnv(nodeID string) ha.Membership {
+	self := strings.TrimSpace(os.Getenv("GATEWAY_HA_SELF"))
+	if self == "" {
+		self = strings.TrimSpace(nodeID)
+	}
+	if self == "" {
+		self = strings.TrimSpace(os.Getenv("GATEWAY_NODE_ID"))
+	}
+	if self == "" {
+		if h, err := os.Hostname(); err == nil && h != "" {
+			self = h
+		} else {
+			self = "gateway"
+		}
+	}
+
+	if raw, ok := os.LookupEnv("GATEWAY_HA_MEMBERS"); ok {
+		var members []ha.Member
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, addr, _ := strings.Cut(part, "=")
+			id = strings.TrimSpace(id)
+			addr = strings.TrimSpace(addr)
+			if id == "" {
+				continue
+			}
+			members = append(members, ha.Member{ID: id, Addr: addr})
+		}
+		m := envStaticMembership{self: self, members: members}
+		SetMembershipReadiness(m)
+		return m
+	}
+
+	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("GATEWAY_HA_ENABLED")), "true") ||
+		strings.EqualFold(strings.TrimSpace(os.Getenv("GATEWAY_HA_MODE")), "static")
+	if enabled {
+		m := ha.Static(self)
+		SetMembershipReadiness(m)
+		return m
+	}
+
+	SetMembershipReadiness(nil)
+	return nil
 }
 
 // ServiceName is what a probe calls this service. One constant, so the answer
@@ -128,16 +203,10 @@ func healthz(context.Context, *ProbeIn) (*ProbeOut, error) {
 	return &ProbeOut{Status: "ok", Service: ServiceName}, nil
 }
 
-// readyz reports that the gateway is ready to carry traffic.
-//
-// Same answer as liveness by construction: the gateway holds no per-tenant
-// state, warms no cache it needs before the first request, and dials its
-// backends lazily on first use — so there is no interval during which the
-// process is up and not yet ready. Readiness is a SEPARATE door rather than an
-// alias because the deployment asks the two questions separately, and the day
-// this service acquires something to warm, the widening happens here and
-// nowhere else.
-func readyz(ctx context.Context, _ *ProbeIn) (*ProbeOut, error) {
+// EvaluateReadiness runs the gateway's canonical HA membership readiness check.
+// Shared by the zip /readyz op (HIP-0110/HIP-0106) and the legacy Lura engine
+// /readyz route so every build enforces the exact same fail-closed contract.
+func EvaluateReadiness(ctx context.Context) (*ProbeOut, error) {
 	h := readinessMembership.Load()
 	if h == nil || h.m == nil {
 		return &ProbeOut{Status: "ready", Service: ServiceName}, nil
@@ -145,10 +214,10 @@ func readyz(ctx context.Context, _ *ProbeIn) (*ProbeOut, error) {
 
 	members, err := h.m.Members(ctx)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusServiceUnavailable, "ha membership unavailable: %v", err)
+		return nil, fmt.Errorf("ha membership unavailable: %w", err)
 	}
 	if len(members) == 0 {
-		return nil, zip.Errorf(http.StatusServiceUnavailable, "ha membership empty")
+		return nil, fmt.Errorf("ha membership empty")
 	}
 
 	self := h.m.Self()
@@ -161,7 +230,7 @@ func readyz(ctx context.Context, _ *ProbeIn) (*ProbeOut, error) {
 			}
 		}
 		if !found {
-			return nil, zip.Errorf(http.StatusServiceUnavailable, "ha membership missing self %q", self)
+			return nil, fmt.Errorf("ha membership missing self %q", self)
 		}
 	}
 
@@ -171,6 +240,23 @@ func readyz(ctx context.Context, _ *ProbeIn) (*ProbeOut, error) {
 		Self:    self,
 		Members: len(members),
 	}, nil
+}
+
+// readyz reports that the gateway is ready to carry traffic.
+//
+// Same answer as liveness by construction: the gateway holds no per-tenant
+// state, warms no cache it needs before the first request, and dials its
+// backends lazily on first use — so there is no interval during which the
+// process is up and not yet ready. Readiness is a SEPARATE door rather than an
+// alias because the deployment asks the two questions separately, and the day
+// this service acquires something to warm, the widening happens here and
+// nowhere else.
+func readyz(ctx context.Context, _ *ProbeIn) (*ProbeOut, error) {
+	out, err := EvaluateReadiness(ctx)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "%v", err)
+	}
+	return out, nil
 }
 
 // MountMetrics registers /metrics, the ONE route in this repo that is

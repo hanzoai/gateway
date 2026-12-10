@@ -69,7 +69,19 @@ func NewEngine(cfg config.ServiceConfig, opt luragin.EngineOptions) *gin.Engine 
 	// (disable_health: true) to avoid duplicate-route panics, so we must
 	// provide the platform-standard health endpoint.
 	engine.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": ServiceName})
+	})
+	engine.GET("/readyz", func(c *gin.Context) {
+		out, err := EvaluateReadiness(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":  "not_ready",
+				"service": ServiceName,
+				"error":   err.Error(),
+			})
+			return
+		}
+		c.JSON(http.StatusOK, out)
 	})
 
 	// Panic recovery — must run FIRST so any downstream panic returns 500
