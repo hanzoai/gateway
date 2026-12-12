@@ -196,26 +196,46 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 	return p
 }
 
-// stripBackendCORS removes CORS headers from backend responses.
-// The gateway middleware is the single source of CORS headers.
+// stripBackendCORS removes credentialed and origin-reflected CORS headers from
+// backend responses so the gateway middleware remains the single source of
+// credentialed CORS policy.
+//
+// Exception: non-credentialed wildcard `Access-Control-Allow-Origin: *` (such
+// as public anonymous catalog endpoints /v1/models, /v1/pricing, /v1/iam/stats)
+// is preserved so callers whose Origin does not match the credentialed
+// allowlist still receive `ACAO: *`. When the caller's Origin DOES match the
+// credentialed allowlist, corsPreflightMiddleware overwrites ACAO with the
+// specific origin + credentials at response-write time.
 func stripBackendCORS(resp *http.Response) error {
+	keepWildcard := strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Origin")) == "*" &&
+		!strings.EqualFold(strings.TrimSpace(resp.Header.Get("Access-Control-Allow-Credentials")), "true")
 	resp.Header.Del("Access-Control-Allow-Origin")
 	resp.Header.Del("Access-Control-Allow-Methods")
 	resp.Header.Del("Access-Control-Allow-Headers")
 	resp.Header.Del("Access-Control-Allow-Credentials")
 	resp.Header.Del("Access-Control-Max-Age")
 	resp.Header.Del("Access-Control-Expose-Headers")
+	if keepWildcard {
+		resp.Header.Set("Access-Control-Allow-Origin", "*")
+	}
 	return nil
 }
 
 // newPassthroughProxy creates an httputil.ReverseProxy that forwards the
-// request path unchanged to the target host.
+// request path unchanged to the target while preserving the inbound Host
+// header and setting X-Forwarded-Host cleanly so downstream cloud produces
+// byte-identical ETags, error payloads, and host-based tenant routing
+// (CLOUD_STOREFRONT_HOSTS).
 func newPassthroughProxy(target *url.URL) *httputil.ReverseProxy {
 	p := httputil.NewSingleHostReverseProxy(target)
 	original := p.Director
 	p.Director = func(req *http.Request) {
+		origHost := req.Host
 		original(req)
-		req.Host = req.URL.Host
+		if origHost != "" {
+			req.Host = origHost
+			req.Header.Set("X-Forwarded-Host", origHost)
+		}
 	}
 	p.ModifyResponse = stripBackendCORS
 	return p
@@ -279,4 +299,17 @@ var apiCloudHosts = map[string]bool{
 	// and rewrites X-Org-Id from the validated JWT — so this carries a gateway-
 	// sanitized request, never a client-trusted X-Org-Id.
 	"api.cloud.hanzo.ai": true,
+}
+
+// isCloudFallbackHost reports whether host is a Hanzo platform domain whose
+// unmapped requests pass straight through to cloud (preserving req.Host for
+// host-based tenant routing such as CLOUD_STOREFRONT_HOSTS) when no explicit
+// routes.yaml rule handles them.
+func isCloudFallbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	switch h {
+	case "hanzo.ai", "hanzo.app":
+		return true
+	}
+	return strings.HasSuffix(h, ".hanzo.app") && len(h) > len(".hanzo.app")
 }

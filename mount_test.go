@@ -290,4 +290,22 @@ func TestMount_GatesAreOnTheChainMountInstalls(t *testing.T) {
 				resp.StatusCode)
 		}
 	})
+
+	t.Run("cors_merges_existing_vary", func(t *testing.T) {
+		app.Raw(http.MethodGet, "/v1/commerce/store/search-index", func(c *zip.Ctx) error {
+			c.SetHeader("Vary", "Host, x-publishable-api-key, Accept")
+			return c.String(http.StatusOK, "ok")
+		})
+		req := httptest.NewRequest(http.MethodGet, "/v1/commerce/store/search-index", nil)
+		req.Host = "api.hanzo.ai"
+		req.Header.Set("Origin", "https://carbon.hanzo.app")
+		resp, err := app.Fiber().Test(req)
+		if err != nil {
+			t.Fatalf("Fiber Test: %v", err)
+		}
+		want := "Host, x-publishable-api-key, Accept, Origin"
+		if got := resp.Header.Get("Vary"); got != want {
+			t.Errorf("Vary = %q, want %q", got, want)
+		}
+	})
 }

@@ -54,13 +54,21 @@ type corsAnswer struct{ origin string }
 // reflection, the credentials flag, and Vary so a shared cache never serves one
 // origin's Access-Control-Allow-Origin to another.
 //
+// It merges Origin into any existing Vary header (comma-separated,
+// case-insensitively deduplicated) rather than overwriting Vary, preserving
+// tenant-isolation headers such as Commerce CDN Vary lists.
+//
 // It is the WHOLE of the panic-recovery path's CORS: a 500 is still an
 // origin-dependent response and must not widen the policy into a
 // wildcard-reflect-with-credentials primitive on the error path.
-func (a *corsAnswer) credentials(set func(name, value string)) {
+func (a *corsAnswer) credentials(get func(name string) string, set func(name, value string)) {
 	set("Access-Control-Allow-Origin", a.origin)
 	set("Access-Control-Allow-Credentials", "true")
-	set("Vary", "Origin")
+	existing := ""
+	if get != nil {
+		existing = get("Vary")
+	}
+	set("Vary", mergeVary(existing, "Origin"))
 }
 
 // negotiation is the rest of what a browser needs to complete a preflight. It
@@ -68,15 +76,43 @@ func (a *corsAnswer) credentials(set func(name, value string)) {
 // sends only the credentials half — describing what a 500 may be read by, not
 // what the API accepts.
 //
-// ask is the preflight's Access-Control-Request-Headers, and Vary names it for
-// the same reason credentials names Origin. Both are written here rather than
-// appended because set is a two-string Set: the last writer wins, so the whole
-// value has to be stated at once.
-func (a *corsAnswer) negotiation(ask string, set func(name, value string)) {
+// ask is the preflight's Access-Control-Request-Headers, and Vary merges it
+// alongside Origin into any existing Vary header.
+func (a *corsAnswer) negotiation(ask string, get func(name string) string, set func(name, value string)) {
 	set("Access-Control-Allow-Headers", corsAllowHeaders(ask))
 	set("Access-Control-Allow-Methods", corsAllowMethods)
 	set("Access-Control-Max-Age", corsMaxAge)
-	set("Vary", "Origin, Access-Control-Request-Headers")
+	existing := ""
+	if get != nil {
+		existing = get("Vary")
+	}
+	set("Vary", mergeVary(existing, "Origin", "Access-Control-Request-Headers"))
+}
+
+// mergeVary merges tokens into an existing comma-separated Vary header value,
+// preserving order and deduplicating case-insensitively.
+func mergeVary(existing string, tokens ...string) string {
+	var out []string
+	seen := make(map[string]bool, 8)
+	add := func(raw string) {
+		for tok := range strings.SplitSeq(raw, ",") {
+			tok = strings.TrimSpace(tok)
+			if tok == "" {
+				continue
+			}
+			key := strings.ToLower(tok)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, tok)
+		}
+	}
+	add(existing)
+	for _, t := range tokens {
+		add(t)
+	}
+	return strings.Join(out, ", ")
 }
 
 const (
