@@ -208,12 +208,17 @@ func zipCORS(policy corsPolicy) zip.Handler {
 		if a == nil {
 			return c.Continue()
 		}
-		a.credentials(c.SetHeader)
+		getRespHeader := func(name string) string {
+			return string(c.Fiber().Response().Header.Peek(name))
+		}
 		if c.Method() == http.MethodOptions {
-			a.negotiation(c.Header("Access-Control-Request-Headers"), c.SetHeader)
+			a.credentials(getRespHeader, c.SetHeader)
+			a.negotiation(c.Header("Access-Control-Request-Headers"), getRespHeader, c.SetHeader)
 			return c.NoContent(http.StatusNoContent)
 		}
-		return c.Continue()
+		err := c.Continue()
+		a.credentials(getRespHeader, c.SetHeader)
+		return err
 	}
 }
 

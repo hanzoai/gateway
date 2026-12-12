@@ -80,6 +80,12 @@ func NewWidgetSecurityMiddleware(cfg WidgetSecurityConfig) gin.HandlerFunc {
 // corsPreflightMiddleware is the gin transport of the CORS policy ([corsPolicy]).
 // It must run before any gateway routing — gin's NoMethod handler answers
 // 405/503 to an OPTIONS on a gateway-managed endpoint otherwise.
+//
+// For non-OPTIONS requests with an allowlisted Origin, it wraps c.Writer so
+// credentialed CORS headers are stamped at response-write time — after
+// downstream handlers (including httputil.ReverseProxy) have copied their
+// response headers — allowing Origin to be merged cleanly into any backend
+// Vary header without overwriting or duplicating it.
 func corsPreflightMiddleware() gin.HandlerFunc {
 	policy := newCORSPolicy()
 	return func(c *gin.Context) {
@@ -88,15 +94,73 @@ func corsPreflightMiddleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		a.credentials(c.Writer.Header().Set)
 		if c.Request.Method == http.MethodOptions {
-			a.negotiation(c.GetHeader("Access-Control-Request-Headers"), c.Writer.Header().Set)
+			h := c.Writer.Header()
+			get := varyHeaderGetter(h)
+			a.credentials(get, h.Set)
+			a.negotiation(c.GetHeader("Access-Control-Request-Headers"), get, h.Set)
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
+		cw := &corsWriter{ResponseWriter: c.Writer, answer: a}
+		c.Writer = cw
 		c.Next()
+		cw.stamp()
 	}
 }
+
+// varyHeaderGetter joins all header lines for name so multi-value Vary headers
+// copied from an upstream proxy are collapsed and deduplicated cleanly.
+func varyHeaderGetter(h http.Header) func(string) string {
+	return func(name string) string {
+		return strings.Join(h.Values(name), ", ")
+	}
+}
+
+// corsWriter wraps gin.ResponseWriter and stamps credentialed CORS headers
+// (merging Origin into any existing Vary header) immediately before headers
+// are written to the wire.
+type corsWriter struct {
+	gin.ResponseWriter
+	answer  *corsAnswer
+	stamped bool
+}
+
+func (w *corsWriter) stamp() {
+	if w.stamped {
+		return
+	}
+	w.stamped = true
+	h := w.ResponseWriter.Header()
+	w.answer.credentials(varyHeaderGetter(h), h.Set)
+}
+
+func (w *corsWriter) WriteHeader(status int) {
+	w.stamp()
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *corsWriter) WriteHeaderNow() {
+	w.stamp()
+	w.ResponseWriter.WriteHeaderNow()
+}
+
+func (w *corsWriter) Write(p []byte) (int, error) {
+	w.stamp()
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *corsWriter) WriteString(s string) (int, error) {
+	w.stamp()
+	return w.ResponseWriter.WriteString(s)
+}
+
+func (w *corsWriter) Flush() {
+	w.stamp()
+	w.ResponseWriter.Flush()
+}
+
+var _ gin.ResponseWriter = (*corsWriter)(nil)
 
 // corsRecoveryHandler is the legacy engine's panic-recovery CORS shaper: a
 // downstream panic returns a 500 (never a dropped connection / 502 at ingress)
@@ -111,7 +175,8 @@ func corsRecoveryHandler(originAllowed func(string) bool) gin.RecoveryFunc {
 	policy := corsPolicy{allowed: originAllowed}
 	return func(c *gin.Context, _ any) {
 		if a := policy.admit(c.GetHeader("Origin")); a != nil {
-			a.credentials(c.Header)
+			h := c.Writer.Header()
+			a.credentials(varyHeaderGetter(h), h.Set)
 		}
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 			"error": "internal server error",
@@ -181,6 +246,15 @@ func hostProxyMiddleware() gin.HandlerFunc {
 				c.Abort()
 				return
 			}
+		}
+
+		// Platform fallback hosts (hanzo.ai, hanzo.app, *.hanzo.app): when no
+		// explicit routes.yaml entry overrides them, forward straight to cloud
+		// preserving req.Host for host-based tenant routing.
+		if isCloudFallbackHost(host) {
+			apiPassthroughProxy.ServeHTTP(c.Writer, c.Request)
+			c.Abort()
+			return
 		}
 
 		c.Next()
