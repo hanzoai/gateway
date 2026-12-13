@@ -21,6 +21,16 @@ type AuthConfig struct {
 	// all auth checks (useful for integration tests and development).
 	Enabled bool
 
+	// ForwardOrg keeps the org a client selected (X-Org-Id) on the request when
+	// Enabled is false. With auth off this gateway validates nothing, so the
+	// header is only an INTENT that the tier behind it must check against the
+	// token's signed membership set before acting on it. Cloud does exactly that
+	// (SanitizeIdentity), so a cloud-only upstream sets AUTH_FORWARD_ORG=true; a
+	// superadmin can then act in another org through the gateway. Default false:
+	// every other identity header is stripped either way, and when Enabled the
+	// gateway rewrites X-Org-Id from the validated token itself.
+	ForwardOrg bool
+
 	// JWKS URL to fetch signing keys (default: https://hanzo.id/v1/iam/.well-known/jwks)
 	JWKSURL string
 
@@ -285,6 +295,7 @@ func DefaultAuthConfig() AuthConfig {
 	}
 
 	billingToken := os.Getenv("COMMERCE_SERVICE_TOKEN")
+	forwardOrg := os.Getenv("AUTH_FORWARD_ORG") == "true"
 
 	// Billing enforcement is the single responsibility of cloud's
 	// balance_gate, which resolves sk- API keys, applies per-model pricing,
@@ -350,6 +361,7 @@ func DefaultAuthConfig() AuthConfig {
 		Audiences:      audiences,
 		BillingURL:     billingURL,
 		BillingToken:   billingToken,
+		ForwardOrg:     forwardOrg,
 		BillingEnabled: billingEnabled,
 		BillingPaths:   billingPaths,
 		PublicPaths:    publicPaths,

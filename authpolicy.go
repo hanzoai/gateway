@@ -152,6 +152,11 @@ func (g *authGate) admit(method, host, path string, h Headers) *refusal {
 	// even in dev/test a downstream must not trust client-supplied identity.
 	// Nothing else applies — no token validation, no balance gate.
 	if !g.cfg.Enabled {
+		// The selection is an intent, never an identity: the tier behind checks it
+		// against the token's signed membership set (see AuthConfig.ForwardOrg).
+		if g.cfg.ForwardOrg && selectedOrg != "" {
+			h.Set(authz.HeaderOrg, selectedOrg)
+		}
 		return nil
 	}
 
