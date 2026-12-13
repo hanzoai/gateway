@@ -243,6 +243,7 @@ func authConfigFromEnv(deps MountDeps) AuthConfig {
 		BillingEnabled: getenv("BILLING_ENABLED", "false") == "true",
 		BillingPaths:   splitCSV(getenv("BILLING_PATHS", "")),
 		RequireAuth:    getenv("AUTH_REQUIRE", "false") == "true",
+		ForwardOrg:     getenv("AUTH_FORWARD_ORG", "false") == "true",
 	}
 	if hosts := getenv("AUTH_PUBLIC_HOSTS", ""); hosts != "" {
 		cfg.PublicHosts = splitCSV(hosts)
