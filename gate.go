@@ -25,7 +25,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/luxfi/zap/forward"
+	"lux.network/zap/forward"
 
 	"github.com/hanzoai/authz"
 	"github.com/hanzoai/authz/edge"

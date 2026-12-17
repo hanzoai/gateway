@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/hanzoai/ha"
-	luxlog "github.com/luxfi/log"
-	zaplib "github.com/luxfi/zap"
+	luxlog "lux.network/log"
+	zaplib "lux.network/zap"
 )
 
 // TestBuildApp_IsProbesAndNothingElse pins the HIP-0110 relay's HTTP surface.

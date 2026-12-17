@@ -23,9 +23,9 @@ import (
 	"testing"
 
 	"github.com/hanzoai/authz"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // commerceStub stands in for commerce's GET /v1/billing/balance. It records the

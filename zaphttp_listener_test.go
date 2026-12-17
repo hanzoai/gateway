@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/valyala/fasthttp"
-	zaphttp "github.com/zap-proto/http"
+	zaphttp "zap-proto.io/http"
 
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"
 )

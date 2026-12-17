@@ -26,10 +26,10 @@ package gateway
 import (
 	"sync"
 
-	zaplib "github.com/luxfi/zap"
-	"github.com/luxfi/zap/forward"
+	zaplib "lux.network/zap"
+	"lux.network/zap/forward"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // peerResolver lazily resolves a backend ZAP address to its connected

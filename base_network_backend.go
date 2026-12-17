@@ -36,7 +36,7 @@ import (
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"
 	"github.com/hanzoai/gateway/v2/internal/lura/proxy"
-	metric "github.com/luxfi/metric"
+	metric "lux.network/metric"
 )
 
 const BaseNetworkNamespace = "github.com/hanzoai/gateway/base-network"

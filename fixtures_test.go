@@ -26,9 +26,9 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/hanzoai/authz"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // testJWKS holds a test RSA key pair and provides helpers for creating

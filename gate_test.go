@@ -25,9 +25,9 @@ import (
 	"time"
 
 	"github.com/hanzoai/authz"
-	luxlog "github.com/luxfi/log"
-	zaplib "github.com/luxfi/zap"
-	"github.com/luxfi/zap/forward"
+	luxlog "lux.network/log"
+	zaplib "lux.network/zap"
+	"lux.network/zap/forward"
 )
 
 // gateConfig builds an AuthConfig pointed at a live test JWKS server.

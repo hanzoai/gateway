@@ -12,9 +12,9 @@ import (
 	"testing"
 
 	"github.com/hanzoai/authz"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // mountApp builds a mounted gateway app with auth off — the shape a co-resident

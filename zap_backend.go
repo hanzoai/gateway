@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luxfi/zap"
+	"lux.network/zap"
 
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"

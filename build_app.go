@@ -18,12 +18,12 @@ import (
 	"errors"
 	"time"
 
-	luxlog "github.com/luxfi/log"
-	zaplib "github.com/luxfi/zap"
-	"github.com/luxfi/zap/forward"
+	luxlog "lux.network/log"
+	zaplib "lux.network/zap"
+	"lux.network/zap/forward"
 
-	"github.com/zap-proto/zip"
-	"github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	"zap-proto.io/zip/middleware"
 )
 
 // jwksTTL is the signing-key cache lifetime for the relay gate. Matches the

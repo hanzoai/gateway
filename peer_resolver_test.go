@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
-	zaplib "github.com/luxfi/zap"
-	"github.com/luxfi/zap/forward"
+	luxlog "lux.network/log"
+	zaplib "lux.network/zap"
+	"lux.network/zap/forward"
 )
 
 // deadAddr is a loopback address with nothing listening. ConnectDirectID

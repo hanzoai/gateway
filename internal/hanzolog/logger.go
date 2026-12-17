@@ -30,7 +30,7 @@ import (
 	"os"
 	"strings"
 
-	hlog "github.com/luxfi/log"
+	hlog "lux.network/log"
 
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"

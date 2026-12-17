@@ -3,7 +3,7 @@
 package gateway
 
 import (
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // gatewayWrittenKey is the zip.Ctx Locals key under which gateway's auth

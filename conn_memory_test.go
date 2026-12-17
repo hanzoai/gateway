@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 var connCount = flag.Int("conn-count", 1000, "concurrent connections to hold")

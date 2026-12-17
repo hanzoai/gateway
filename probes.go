@@ -30,7 +30,7 @@ package gateway
 // which is the ONLY way a comment reaches the published document and the MCP
 // tool list — Go drops comments at compile time.
 //
-//go:generate go run github.com/zap-proto/zip/cmd/zipdoc
+//go:generate go run zap-proto.io/zip/cmd/zipdoc
 
 import (
 	"context"
@@ -41,7 +41,7 @@ import (
 	"sync/atomic"
 
 	"github.com/hanzoai/ha"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 type membershipHolder struct {

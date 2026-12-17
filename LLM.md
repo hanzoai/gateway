@@ -90,7 +90,7 @@ Ownership boundary:
 | gateway | `github.com/hanzoai/gateway/v2` | **fork — ours, own path** | yes (whole module) |
 | Lura core | `github.com/luraproject/lura/v2` | upstream, pinned | **no** — `legacy`-only |
 | krakend-* (24 pkgs) | `github.com/krakend/*` | upstream, pinned | **no** — `legacy`-only |
-| ZAP edge | `github.com/zap-proto/http`, `github.com/luxfi/zap` | ours/fork | yes (default relay) |
+| ZAP edge | `zap-proto.io/http`, `lux.network/zap` | ours/fork | yes (default relay) |
 
 `legacy`-gated files (every lura/krakend importer): `backend_factory`,
 `base_ha_backend`, `base_network_backend`, `encoding`, `executor`,

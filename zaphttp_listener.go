@@ -2,7 +2,7 @@
 // +build legacy
 
 // ZAP-HTTP listener — serves the same fully-wrapped handler chain as the
-// HTTP listener, but over the github.com/zap-proto/http binary protocol.
+// HTTP listener, but over the zap-proto.io/http binary protocol.
 //
 // This is purely additive: the existing HTTP path on the lura RunServer
 // stays unchanged. The ZAP-HTTP listener boots in a goroutine alongside
@@ -28,7 +28,7 @@ import (
 	"sync/atomic"
 
 	"github.com/valyala/fasthttp/fasthttpadaptor"
-	zaphttp "github.com/zap-proto/http"
+	zaphttp "zap-proto.io/http"
 
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"
 )

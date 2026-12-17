@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // StripIdentityHeaders strips client-supplied X-Org-Id / X-User-Id /

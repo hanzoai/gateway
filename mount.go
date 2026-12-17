@@ -23,8 +23,8 @@ import (
 
 	"github.com/hanzoai/authz/edge"
 	"github.com/hanzoai/gateway/v2/token"
-	luxlog "github.com/luxfi/log"
-	"github.com/zap-proto/zip"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
 )
 
 // MountDeps is the whole of what the boundary needs from whoever installs it —

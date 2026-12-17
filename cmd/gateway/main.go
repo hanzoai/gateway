@@ -40,12 +40,12 @@ import (
 	"syscall"
 	"time"
 
-	luxlog "github.com/luxfi/log"
-	zaplib "github.com/luxfi/zap"
+	luxlog "lux.network/log"
+	zaplib "lux.network/zap"
 
 	"github.com/hanzoai/gateway/v2"
-	"github.com/zap-proto/zip"
-	"github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	"zap-proto.io/zip/middleware"
 )
 
 const (

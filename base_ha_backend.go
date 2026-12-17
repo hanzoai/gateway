@@ -49,7 +49,7 @@ import (
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"
 	"github.com/hanzoai/gateway/v2/internal/lura/proxy"
-	metric "github.com/luxfi/metric"
+	metric "lux.network/metric"
 )
 
 // BaseHANamespace is the extra_config key for base_ha upstreams.

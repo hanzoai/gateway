@@ -3,7 +3,7 @@
 package gateway
 
 import (
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 func init() {
