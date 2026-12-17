@@ -5,9 +5,8 @@ name: CI/CD
 # import. All real config is the repo-root hanzo.yml, which platform.hanzo.ai
 # reads too, so no build logic lives here and none moved.
 #
-# The pipeline lives at .github/workflows because that is the one path BOTH
-# planes read: github.com, now canonical for source, resolves nothing else, and
-# the forge reads it as well. Two things about that are load-bearing.
+# The pipeline lives at .hanzo/workflows: git.hanzo.ai runs it on the Hanzo
+# runner fleet, and GitHub dispatches nothing. Two things are load-bearing.
 #
 # 1. THE DIRECTORY, AND ONLY ONE OF THEM. Gitea collects workflows from the
 #    FIRST of WORKFLOW_DIRS that exists in the pushed commit and ignores the
