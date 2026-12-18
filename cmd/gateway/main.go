@@ -12,7 +12,7 @@
 //
 //  1. Stand up an outbound ZAP node and connect it to cloud (HIP-0106) and
 //     base, learning each peer's NodeID for routing.
-//  2. Register the canonical relay (gateway.RegisterRelay → luxfi/zap
+//  2. Register the canonical relay (gateway.RegisterRelay → lux.network/zap
 //     forward.Relay): authenticate every inbound Forward ENVELOPE — validate
 //     the IAM JWT in its headers, inject the resolved identity (X-Org-Id,
 //     X-User-Id, X-User-IsAdmin, X-User-Permissions) onto the envelope — and

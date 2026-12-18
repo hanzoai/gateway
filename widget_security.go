@@ -15,7 +15,6 @@
 package gateway
 
 import (
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/hanzoai/authz/edge"
+	gwedge "github.com/hanzoai/gateway/v2/edge"
 )
 
 // WidgetSecurityConfig holds configuration for widget key rate limiting
@@ -77,36 +77,7 @@ func DefaultWidgetSecurityConfig() WidgetSecurityConfig {
 // defaultAllowedOrigins is the baked-in allowlist — covers every Hanzo/Lux/Zoo
 // property that embeds the public widget key. Subdomains are matched by suffix.
 func defaultAllowedOrigins() []string {
-	return []string{
-		// Hanzo
-		"hanzo.ai",
-		"hanzo.app",
-		"hanzo.chat",
-		"hanzo.bot",
-		"hanzo.id",
-		// Lux Network + subdomains
-		"lux.network",
-		"lux.financial",
-		"lux.finance",
-		"lux.market",
-		"lux.industries",
-		"lux.exchange",
-		"lux.blog",
-		"lux.chat",
-		"lux.id",
-		// Zoo
-		"zoo.ngo",
-		"zoo.network",
-		"zoo.id",
-		// Pars
-		"pars.network",
-		"pars.id",
-		// Karma (external customer) — apex covers every subdomain (e.g.
-		// tryon.karma.style) via the suffix match in isAllowedOrigin.
-		"karma.style",
-		// Local dev
-		"localhost",
-	}
+	return gwedge.DefaultBrandOrigins()
 }
 
 // ipWindow tracks request timestamps for a single IP.
@@ -218,24 +189,7 @@ func widgetAllowedOrigins(origins []string) map[string]bool {
 // extractOriginHost extracts the hostname from an Origin or Referer header.
 // Returns empty string if not parseable.
 func extractOriginHost(origin string) string {
-	if origin == "" {
-		return ""
-	}
-	// Strip scheme (http:// or https://)
-	if idx := strings.Index(origin, "://"); idx >= 0 {
-		origin = origin[idx+3:]
-	}
-	// Strip path
-	if idx := strings.IndexByte(origin, '/'); idx >= 0 {
-		origin = origin[:idx]
-	}
-	// Strip port
-	host, _, err := net.SplitHostPort(origin)
-	if err != nil {
-		// No port, origin is the host
-		return origin
-	}
-	return host
+	return gwedge.ExtractOriginHost(origin)
 }
 
 // widgetGate is the compiled widget-key policy: the origin allowlist and the
@@ -335,15 +289,5 @@ func (g *widgetGate) admit(h edge.Headers, peer string) *refusal {
 // isAllowedOrigin checks if the origin host matches any allowed origin,
 // including subdomain matching (e.g., "foo.hanzo.ai" matches "hanzo.ai").
 func isAllowedOrigin(host string, allowed map[string]bool) bool {
-	// Exact match
-	if allowed[host] {
-		return true
-	}
-	// Subdomain match: check if host ends with "."+allowed
-	for origin := range allowed {
-		if strings.HasSuffix(host, "."+origin) {
-			return true
-		}
-	}
-	return false
+	return gwedge.IsAllowedOrigin(host, allowed)
 }
