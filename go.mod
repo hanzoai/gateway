@@ -58,7 +58,7 @@ require (
 	golang.org/x/sync v0.22.0
 	golang.org/x/text v0.40.0
 	gopkg.in/yaml.v3 v3.0.1
-	hanzo.ai/authz v1.10.56
+	hanzo.ai/authz v1.10.60
 	lux.network/log v1.6.5
 	lux.network/metric v1.11.5
 	lux.network/zap v1.2.14

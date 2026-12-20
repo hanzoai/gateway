@@ -101,3 +101,51 @@ func TestZipBoundaryAdmitsASessionInCookiePieces(t *testing.T) {
 		t.Errorf("a session missing its second cookie piece got %d at the zip boundary, want 401", got)
 	}
 }
+
+// A cookie name matches byte for byte. A browser checks the __Host- prefix on the name
+// it was given, so a name with a Unicode space around __Host-hanzo_iam_token is a
+// cookie a sibling origin may set; it is not the session cookie and authenticates nobody,
+// at the relay gate and at the zip boundary.
+func TestALookalikeCookieNameDoesNotAuthenticate(t *testing.T) {
+	tj := newTestJWKS(t)
+	cfg, closeJWKS := gateConfig(t, tj, true)
+	defer closeJWKS()
+	raw := tj.signToken(t, validClaims(cfg.Issuer, cfg.Audiences[0]))
+
+	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway", ReadBufferSize: tokenReadBuffer})
+	app.Use(zipAuth(edgeAuthConfig(cfg.JWKSURL)))
+	app.Raw(http.MethodGet, "/x", func(c *zip.Ctx) error { return c.String(200, "ok") })
+	zipStatus := func(cookie string) int {
+		req := httptest.NewRequest("GET", "/x", nil)
+		req.Host = "api.hanzo.ai"
+		req.Header.Set("Cookie", cookie)
+		resp, err := app.Fiber().Test(req)
+		if err != nil {
+			t.Fatalf("Fiber Test: %v", err)
+		}
+		return resp.StatusCode
+	}
+	relayAdmits := func(cookie string) bool {
+		f := forwardWithHeaders(t, "/v1/chat/completions", map[string][]string{"Cookie": {cookie}})
+		deny, err := newGate(cfg)(context.Background(), &f)
+		return err == nil && deny == nil
+	}
+
+	real := "__Host-hanzo_iam_token=" + raw
+	if !relayAdmits(real) || zipStatus(real) != 200 {
+		t.Fatal("the session cookie under its real name is refused")
+	}
+	for name, cookie := range map[string]string{
+		"leading en quad":        "\u2000__Host-hanzo_iam_token=" + raw,
+		"leading no-break space": "\u00a0__Host-hanzo_iam_token=" + raw,
+		"trailing ideographic":   "__Host-hanzo_iam_token\u3000=" + raw,
+		"lookalike with others":  "other=1; \u2000__Host-hanzo_iam_token=" + raw,
+	} {
+		if relayAdmits(cookie) {
+			t.Errorf("%s: the relay gate admitted a cookie that is not the session cookie", name)
+		}
+		if got := zipStatus(cookie); got != 401 {
+			t.Errorf("%s: the zip boundary answered %d, want 401", name, got)
+		}
+	}
+}
