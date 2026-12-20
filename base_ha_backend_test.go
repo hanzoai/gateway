@@ -611,8 +611,8 @@ func TestClientPinKeyComposition(t *testing.T) {
 		return out
 	}
 	cases := []struct {
-		a, b    http.Header
-		same    bool
+		a, b http.Header
+		same bool
 	}{
 		{h("X-Forwarded-For", "1.2.3.4", "X-Org-Id", "org-a"),
 			h("X-Forwarded-For", "1.2.3.4", "X-Org-Id", "org-a"), true},

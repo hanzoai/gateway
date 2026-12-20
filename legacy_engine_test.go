@@ -213,4 +213,3 @@ func TestNewEngine_ReadyzHAMembershipReadiness(t *testing.T) {
 		t.Fatalf("evicted /readyz: status=%d want 503", rec.Code)
 	}
 }
-

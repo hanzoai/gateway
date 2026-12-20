@@ -226,4 +226,3 @@ func TestInitMembershipReadinessFromEnv(t *testing.T) {
 		t.Fatal("expected EvaluateReadiness error when self is evicted")
 	}
 }
-

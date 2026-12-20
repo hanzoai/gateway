@@ -7,6 +7,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hanzoai/gateway/v2/internal/lura/config"
+	"github.com/hanzoai/gateway/v2/internal/lura/logging"
+	"github.com/hanzoai/gateway/v2/internal/lura/proxy"
+	"github.com/hanzoai/gateway/v2/internal/lura/transport/http/client"
+	httprequestexecutor "github.com/hanzoai/gateway/v2/internal/lura/transport/http/client/plugin"
 	amqp "github.com/hanzoai/gateway/v2/internal/plugin/amqp"
 	cel "github.com/hanzoai/gateway/v2/internal/plugin/cel"
 	cb "github.com/hanzoai/gateway/v2/internal/plugin/circuitbreaker/gobreaker/proxy"
@@ -19,11 +24,6 @@ import (
 	opencensus "github.com/hanzoai/gateway/v2/internal/plugin/opencensus"
 	pubsub "github.com/hanzoai/gateway/v2/internal/plugin/pubsub"
 	ratelimit "github.com/hanzoai/gateway/v2/internal/plugin/ratelimit/proxy"
-	"github.com/hanzoai/gateway/v2/internal/lura/config"
-	"github.com/hanzoai/gateway/v2/internal/lura/logging"
-	"github.com/hanzoai/gateway/v2/internal/lura/proxy"
-	"github.com/hanzoai/gateway/v2/internal/lura/transport/http/client"
-	httprequestexecutor "github.com/hanzoai/gateway/v2/internal/lura/transport/http/client/plugin"
 )
 
 // NewBackendFactory creates a BackendFactory by stacking all the available middlewares:
