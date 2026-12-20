@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 	"lux.network/zap/forward"
 )
 

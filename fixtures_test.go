@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 
 	"zap-proto.io/zip"

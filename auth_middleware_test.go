@@ -16,8 +16,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/hanzoai/authz"
-	"github.com/hanzoai/authz/edge"
+	"hanzo.ai/authz"
+	"hanzo.ai/authz/edge"
 )
 
 func TestExtractBearerToken(t *testing.T) {

@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	zaplib "lux.network/zap"
 	"lux.network/zap/forward"

@@ -27,8 +27,8 @@ import (
 
 	"lux.network/zap/forward"
 
-	"github.com/hanzoai/authz"
-	"github.com/hanzoai/authz/edge"
+	"hanzo.ai/authz"
+	"hanzo.ai/authz/edge"
 )
 
 // newGate builds the forward.Gate from an AuthConfig. The JWKS cache is
