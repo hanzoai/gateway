@@ -60,7 +60,9 @@ func (s *server) authenticate(r *http.Request) (identity, bool) {
 }
 
 func (s *server) sessionIdentity(r *http.Request) (identity, bool) {
-	cookie := r.Header.Get("Cookie")
+	// Every Cookie line, joined: a session token too long for one cookie is stored as
+	// pieces (__Host-hanzo_iam_token, name.1, ...) and the cloud reads them whole.
+	cookie := strings.Join(r.Header.Values("Cookie"), "; ")
 	if cookie == "" {
 		return identity{}, false
 	}

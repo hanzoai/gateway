@@ -259,9 +259,12 @@ describes `auth/validator`, `auth/signer` or the shared JWK cache.
 A token is about 5.5 KB. `BuildApp` sets `ReadBufferSize` to 16 KiB (fasthttp's
 default is 4 KiB and answers 431), and tests that drive a bearer through a zip
 app set it too (`tokenReadBuffer`). `Mount` is handed an app the host built:
-the host sets its own read buffer. A session cookie holding the raw JWT
-(`hanzo_iam_token`, `iam_access_token`, ...) is read by `edge.Cookie`; browsers
-drop a cookie over 4096 bytes, so such a cookie cannot carry this token.
+the host sets its own read buffer. Browsers drop a cookie over 4096 bytes, so a
+session token is stored as pieces under `__Host-hanzo_iam_token`, `name.1`, ...
+(`edge.Cookies`). Every reader joins them through `edge.Cookie`/`edge.Token`
+(authpolicy.go, edge/auth.go, gate.go, admin-api); `cmd/admin-api` forwards every
+`Cookie` line to cloud, never the first alone. Tests: `pq_cookie_test.go`,
+`pq_cookie_gin_test.go`, `edge/cookie_pieces_test.go`, `cmd/admin-api/cookie_test.go`.
 
 ## Identity Headers (Trust Boundary)
 
