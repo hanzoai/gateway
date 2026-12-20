@@ -18,7 +18,6 @@ import (
 	cmd "github.com/hanzoai/gateway/v2/internal/plugin/cobra"
 	_ "github.com/hanzoai/gateway/v2/internal/plugin/cors/gin" // keep dep, CORS handled by hostProxyMiddleware
 	influxdb "github.com/hanzoai/gateway/v2/internal/plugin/influx"
-	jose "github.com/hanzoai/gateway/v2/internal/plugin/jose"
 	metrics "github.com/hanzoai/gateway/v2/internal/plugin/metrics/gin"
 	opencensus "github.com/hanzoai/gateway/v2/internal/plugin/opencensus"
 	_ "github.com/hanzoai/gateway/v2/internal/plugin/opencensus/exporter/datadog"
@@ -181,10 +180,6 @@ func (e *ExecutorBuilder) NewCmdExecutor(ctx context.Context) cmd.Executor {
 			defer metricsAndTracesCloser.Close()
 		}
 
-		// Initializes the global cache for the JWK clients if enabled in the config
-		if err := jose.SetGlobalCacher(logger, cfg.ExtraConfig); err != nil && err != jose.ErrNoValidatorCfg {
-			logger.Error("[SERVICE: JOSE]", err.Error())
-		}
 		e.SubscriberFactoriesRegister.Register(ctx, cfg, logger)
 
 		bpf := e.BackendFactory.NewBackendFactory(ctx, logger, metricCollector)

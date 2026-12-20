@@ -16,7 +16,6 @@ import (
 	botdetector "github.com/hanzoai/gateway/v2/internal/plugin/botdetector/krakend"
 	httpcache "github.com/hanzoai/gateway/v2/internal/plugin/httpcache"
 	httpsecure "github.com/hanzoai/gateway/v2/internal/plugin/httpsecure"
-	jose "github.com/hanzoai/gateway/v2/internal/plugin/jose"
 	luaproxy "github.com/hanzoai/gateway/v2/internal/plugin/lua/proxy"
 	luarouter "github.com/hanzoai/gateway/v2/internal/plugin/lua/router"
 	opencensus "github.com/hanzoai/gateway/v2/internal/plugin/opencensus"
@@ -55,6 +54,14 @@ func Unmarshal(b []byte, s *Service) error {
 	return nil
 }
 
+// The krakend-jose component keys. The gateway builds neither the JOSE validator
+// nor the signer — the edge trust boundary is the one validator — but the audit
+// alphabet is stable and still recognises these keys in a config that carries them.
+const (
+	validatorNamespace = "github.com/devopsfaith/krakend-jose/validator"
+	signerNamespace    = "github.com/devopsfaith/krakend-jose/signer"
+)
+
 var componentAlias = map[string]string{
 	server.Namespace:         "a",
 	client.Namespace:         "b",
@@ -69,8 +76,8 @@ var componentAlias = map[string]string{
 	"telemetry/newrelic":     "k",
 	"telemetry/ganalytics":   "l",
 	"telemetry/instana":      "m",
-	jose.ValidatorNamespace:  "n",
-	jose.SignerNamespace:     "o",
+	validatorNamespace:       "n",
+	signerNamespace:          "o",
 	"auth/api-keys":          "p",
 	httpsecure.Namespace:     "q",
 	hanzolog.Namespace:       "r",

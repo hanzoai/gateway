@@ -21,8 +21,8 @@ import (
 	"hanzo.ai/authz"
 )
 
-func TestGateAcceptsMLDSA65(t *testing.T) {
-	tj := newPQJWKS(t)
+func TestGateAcceptsPQToken(t *testing.T) {
+	tj := newTestJWKS(t)
 	cfg, closeJWKS := gateConfig(t, tj, true)
 	defer closeJWKS()
 
@@ -36,7 +36,7 @@ func TestGateAcceptsMLDSA65(t *testing.T) {
 		t.Errorf("identity: user=%q tenant=%q", f.UserID, f.TenantID)
 	}
 
-	other := newPQJWKS(t)
+	other := newTestJWKS(t)
 	forged := other.signToken(t, validClaims(cfg.Issuer, cfg.Audiences[0]))
 	f = forwardWithHeaders(t, "/v1/chat/completions", map[string][]string{"Authorization": {"Bearer " + forged}})
 	if deny, _ := newGate(cfg)(context.Background(), &f); deny == nil {
@@ -44,12 +44,12 @@ func TestGateAcceptsMLDSA65(t *testing.T) {
 	}
 }
 
-func TestZipAuthAcceptsMLDSA65Bearer(t *testing.T) {
-	tj := newPQJWKS(t)
+func TestZipAuthAcceptsPQBearer(t *testing.T) {
+	tj := newTestJWKS(t)
 	jwks := tj.serveJWKS(t)
 	defer jwks.Close()
 
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway", ReadBufferSize: 16 << 10})
+	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway", ReadBufferSize: tokenReadBuffer})
 	app.Use(zipAuth(edgeAuthConfig(jwks.URL)))
 	var user string
 	app.Raw(http.MethodGet, "/x", func(c *zip.Ctx) error {
@@ -79,7 +79,7 @@ func TestZipAuthAcceptsMLDSA65Bearer(t *testing.T) {
 
 // The public listener reads a bearer-sized header: fasthttp's 4 KiB default
 // answers it 431 before any handler runs.
-func TestBuildAppReadsAnMLDSA65SizedHeader(t *testing.T) {
+func TestBuildAppReadsATokenSizedHeader(t *testing.T) {
 	node := zaplib.NewNode(zaplib.NodeConfig{NodeID: "pq-buffer-test", Port: 0, NoDiscovery: true})
 	if err := node.Start(); err != nil {
 		t.Fatalf("zap node start: %v", err)

@@ -148,7 +148,7 @@ func TestZipAuth_WritesValidatedIdentityDownstream(t *testing.T) {
 	jwks := tj.serveJWKS(t)
 	defer jwks.Close()
 
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway"})
+	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway", ReadBufferSize: tokenReadBuffer})
 	app.Use(zipAuth(edgeAuthConfig(jwks.URL)))
 
 	var org, user, email string

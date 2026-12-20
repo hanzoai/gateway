@@ -1,11 +1,8 @@
 package main
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/base64"
+	"crypto/mldsa"
 	"encoding/json"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -26,21 +23,17 @@ import (
 const sudoIssuer = "https://hanzo.id"
 
 type signer struct {
-	key *rsa.PrivateKey
+	key *mldsa.PrivateKey
 	srv *httptest.Server
 }
 
 func newSigner(t *testing.T) *signer {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
-	}}})
+	jwks, _ := json.Marshal(map[string]any{"keys": []authz.JWK{authz.PublicJWK("k1", key.PublicKey())}})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(jwks) }))
 	t.Cleanup(srv.Close)
 	return &signer{key: key, srv: srv}
@@ -54,7 +47,7 @@ func (s *signer) sign(t *testing.T, shape func(*authz.Claims)) string {
 	c.Audience = jwt.ClaimStrings{"hanzo-admin"}
 	c.IssuedAt, c.ExpiresAt = jwt.NewNumericDate(now.Add(-time.Minute)), jwt.NewNumericDate(now.Add(10*time.Minute))
 	shape(&c)
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c)
 	tok.Header["kid"] = "k1"
 	raw, err := tok.SignedString(s.key)
 	if err != nil {

@@ -58,7 +58,7 @@ func orgRequest(t *testing.T, claims authz.Claims, selected string) (org, home, 
 	cfg.BillingURL = commerce.URL
 	cfg.BillingToken = "s2s"
 
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway"})
+	app := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway", ReadBufferSize: tokenReadBuffer})
 	app.Use(zipAuth(cfg))
 	app.Raw(http.MethodGet, "/v1/cloud/thing", func(c *zip.Ctx) error {
 		org = c.Header("X-Org-Id")

@@ -6,6 +6,9 @@ package token
 // gateway builds a verifier, against a JWKS served over HTTP.
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -104,7 +107,7 @@ func signWith(t *testing.T, key *mldsa.PrivateKey, ctx string) func([]byte) []by
 	}
 }
 
-func TestMLDSA65TokenIsAccepted(t *testing.T) {
+func TestPQTokenIsAccepted(t *testing.T) {
 	key := newKey(t)
 	v := publish(t, akpSet(t, key))
 	raw := signPQ(t, key, pqKid)
@@ -120,7 +123,7 @@ func TestMLDSA65TokenIsAccepted(t *testing.T) {
 	}
 }
 
-func TestMLDSA65Refusals(t *testing.T) {
+func TestPQTokenRefusals(t *testing.T) {
 	key, other := newKey(t), newKey(t)
 	v := publish(t, akpSet(t, key))
 	good := signPQ(t, key, pqKid)
@@ -163,6 +166,17 @@ func TestMLDSA65Refusals(t *testing.T) {
 func TestRetiredAndMalformedJWKsResolveNoKey(t *testing.T) {
 	key := newKey(t)
 	good := authz.PublicJWK(pqKid, key.PublicKey())
+	// RSA, EC and OKP members of the set: the refusal is the key type's.
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaN := b64.EncodeToString(rsaKey.N.Bytes())
+	ecXY := b64.EncodeToString(ecKey.X.FillBytes(make([]byte, 32)))
 	bad := []map[string]any{
 		{"kty": "MLDSA", "kid": pqKid, "use": "sig", "alg": "MLDSA65", "x": good.Pub},
 		{"kty": "AKP", "kid": pqKid, "use": "sig", "alg": "MLDSA65", "pub": good.Pub},
@@ -170,6 +184,9 @@ func TestRetiredAndMalformedJWKsResolveNoKey(t *testing.T) {
 		{"kty": "AKP", "kid": pqKid, "use": "enc", "alg": "ML-DSA-65", "pub": good.Pub},
 		{"kty": "AKP", "kid": pqKid, "use": "sig", "alg": "ML-DSA-65", "pub": good.Pub[:len(good.Pub)-4]},
 		{"kty": "AKP", "kid": pqKid, "use": "sig", "alg": "ML-DSA-65", "pub": good.Pub + "="},
+		{"kty": "RSA", "kid": pqKid, "use": "sig", "alg": "RS256", "n": rsaN, "e": "AQAB"},
+		{"kty": "EC", "kid": pqKid, "use": "sig", "alg": "ES256", "crv": "P-256", "x": ecXY, "y": ecXY},
+		{"kty": "OKP", "kid": pqKid, "use": "sig", "alg": "EdDSA", "crv": "Ed25519", "x": ecXY},
 	}
 	raw := signPQ(t, key, pqKid)
 	for i, jwk := range bad {
@@ -184,29 +201,53 @@ func TestRetiredAndMalformedJWKsResolveNoKey(t *testing.T) {
 	}
 }
 
-func rsaSet(t *testing.T, key *rsa.PrivateKey) []byte {
-	t.Helper()
-	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": pqKid, "use": "sig", "alg": "RS256",
-		"n": b64.EncodeToString(key.N.Bytes()),
-		"e": b64.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
-	}}})
-	return body
-}
-
-// Stage 1 reads classical tokens as it does today, until IAM's issuance has moved.
-func TestClassicalRS256StillAccepted(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+// The classical algorithms are not read at all: a token signed with one is refused
+// even when its matching public key is published, in the JWK form that algorithm
+// has always had. The key set must not matter, so each case publishes one.
+func TestClassicalTokensAreRefused(t *testing.T) {
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, pqClaims())
-	tok.Header["kid"] = pqKid
-	raw, err := tok.SignedString(key)
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := publish(t, rsaSet(t, key)).VerifyRaw(raw); err != nil {
-		t.Fatalf("RS256 token refused at stage 1: %v", err)
+	edPub, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		method jwt.SigningMethod
+		key    any
+		jwk    map[string]any
+	}{
+		{"RS256", jwt.SigningMethodRS256, rsaKey, map[string]any{
+			"kty": "RSA", "alg": "RS256",
+			"n": b64.EncodeToString(rsaKey.N.Bytes()),
+			"e": b64.EncodeToString(big.NewInt(int64(rsaKey.E)).Bytes()),
+		}},
+		{"ES256", jwt.SigningMethodES256, ecKey, map[string]any{
+			"kty": "EC", "alg": "ES256", "crv": "P-256",
+			"x": b64.EncodeToString(ecKey.X.FillBytes(make([]byte, 32))),
+			"y": b64.EncodeToString(ecKey.Y.FillBytes(make([]byte, 32))),
+		}},
+		{"EdDSA", jwt.SigningMethodEdDSA, edKey, map[string]any{
+			"kty": "OKP", "alg": "EdDSA", "crv": "Ed25519", "x": b64.EncodeToString(edPub),
+		}},
+	}
+	for _, c := range cases {
+		tok := jwt.NewWithClaims(c.method, pqClaims())
+		tok.Header["kid"] = pqKid
+		raw, err := tok.SignedString(c.key)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		c.jwk["kid"], c.jwk["use"] = pqKid, "sig"
+		body, _ := json.Marshal(map[string]any{"keys": []any{c.jwk}})
+		if _, err := publish(t, body).VerifyRaw(raw); err == nil {
+			t.Errorf("%s token accepted", c.name)
+		}
 	}
 }

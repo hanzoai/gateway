@@ -129,15 +129,13 @@ Taken:
 | Change | Why |
 |---|---|
 | `krakend-xml` v2.2.0 → **v2.2.2** | **security** — exponential-cost XML rendering (algorithmic-complexity DoS); drops `clbanning/mxj` |
-| `go-jose/v3` v3.0.4 → **v3.0.5** (transitive) | **security** — JOSE lib under `krakend-jose` |
-| `krakend-jose` v2.10.0 → **v2.12.3** | JWT validation path |
 | `lura` v2.12.1 → **v2.14.1** | core framework; **real tag**, not upstream's `v2.14.2-0.2026…` pseudo-version |
 | `backend_factory.go` ctx propagation | **bug** — app context never reached client plugins, so they missed cancellation/shutdown (upstream `16a23d2`) |
 | `krakend-circuitbreaker` v2 → **v3** | import path change; pulls `sony/gobreaker/v2` |
 | `krakend-pubsub` v2.2.0 → **v2.3.1** + drop `pubsub.OpenCensusViews` | **forced**: `gocloud.dev` v0.45.0 removed that symbol, breaking pubsub v2.2.0 |
 | `tests/integration.go` → `santhosh-tekuri/jsonschema/v6` | drops unmaintained `xeipuuv/gojsonschema` |
 | `expected.Body != ""` → `!= nil` | **bug** — `Body` is `interface{}`, so a nil body compared true against `""` and wrongly asserted. Fixture `integration_no_body.json` added as the guard |
-| botdetector, cel, cobra, cors, flexibleconfig, httpsecure, jsonschema, lua, martian, metrics, opencensus, ratelimit, go-auth0 | routine patch/minor bumps |
+| botdetector, cel, cobra, cors, flexibleconfig, httpsecure, jsonschema, lua, martian, metrics, opencensus, ratelimit | routine patch/minor bumps |
 
 **Deliberately NOT taken** (re-adding any of these is a regression):
 
@@ -246,6 +244,24 @@ AI 401, user billing 401).
 - Forwards-only: append new client_ids to `DefaultAudiences`, never remove.
 - Regression: `token/token.go` (aud=hanzo-app/hanzo-chat PASS,
   aud=evil FAIL, wrong issuer FAIL) + `TestJWTAuth_RejectsWrongAudience`.
+
+## Tokens are ML-DSA-65
+
+IAM signs every token ML-DSA-65 (JOSE `alg` `ML-DSA-65`, AKP JWK, 3309-byte
+signature) and the edge reads nothing else: `token.NewValidator` builds one
+`hanzo.ai/authz/edge` verifier from the JWKS at
+`/v1/iam/.well-known/jwks`, and every door (gin edge, zip mount, ZAP relay,
+`cmd/admin-api`) asks it. RS*/ES*/PS*/EdDSA tokens and RSA/EC/OKP JWKs are
+refused. The krakend-jose validator and signer, and the go-auth0 client under
+them, are deleted: nothing registered them, and the embedded schema no longer
+describes `auth/validator`, `auth/signer` or the shared JWK cache.
+
+A token is about 5.5 KB. `BuildApp` sets `ReadBufferSize` to 16 KiB (fasthttp's
+default is 4 KiB and answers 431), and tests that drive a bearer through a zip
+app set it too (`tokenReadBuffer`). `Mount` is handed an app the host built:
+the host sets its own read buffer. A session cookie holding the raw JWT
+(`hanzo_iam_token`, `iam_access_token`, ...) is read by `edge.Cookie`; browsers
+drop a cookie over 4096 bytes, so such a cookie cannot carry this token.
 
 ## Identity Headers (Trust Boundary)
 
@@ -406,7 +422,7 @@ and downgrades the running gateway — live is ahead of the manifest).
 
 **Audience is enforced ONLY at the Go edge, and there is nowhere else it could
 be.** `NewAuthMiddleware` validates `aud` against an ANY-of allowlist
-(hanzo.ai/authz/edge.DefaultAudiences`, go-jose v4 `AnyAudience`): a token passes
+(hanzo.ai/authz/edge, OR semantics): a token passes
 when its single `aud=<client_id>` matches ANY entry. The config-declared
 `auth/validator` (krakend-jose → go-auth0 → go-jose **v3**) validated audience
 with ALL-semantics — the token had to carry EVERY configured `aud`, and IAM

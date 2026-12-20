@@ -19,8 +19,6 @@ package gateway
 // Every test in this file must continue to pass before any merge to main.
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -648,10 +646,7 @@ func TestJWTAuth_RejectsWrongSigningKey(t *testing.T) {
 	})
 
 	// Create a DIFFERENT key to sign the token
-	attackerKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("failed to generate attacker key: %v", err)
-	}
+	attackerKey := newKey(t)
 	claims := validClaims("https://hanzo.id", "https://api.hanzo.ai")
 	raw := signAs(t, attackerKey, "attacker-key", claims)
 

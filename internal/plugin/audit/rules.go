@@ -13,7 +13,6 @@ import (
 	httpcache "github.com/hanzoai/gateway/v2/internal/plugin/httpcache"
 	httpsecure "github.com/hanzoai/gateway/v2/internal/plugin/httpsecure"
 	influx "github.com/hanzoai/gateway/v2/internal/plugin/influx"
-	jose "github.com/hanzoai/gateway/v2/internal/plugin/jose"
 	metrics "github.com/hanzoai/gateway/v2/internal/plugin/metrics"
 	opencensus "github.com/hanzoai/gateway/v2/internal/plugin/opencensus"
 	ratelimitProxy "github.com/hanzoai/gateway/v2/internal/plugin/ratelimit/proxy"
@@ -104,7 +103,7 @@ func hasApiKeys(s *Service) bool {
 
 func hasNoJWT(s *Service) bool {
 	for _, e := range s.Endpoints {
-		if _, ok := e.Components[jose.ValidatorNamespace]; ok {
+		if _, ok := e.Components[validatorNamespace]; ok {
 			return false
 		}
 	}

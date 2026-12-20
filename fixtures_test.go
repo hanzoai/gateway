@@ -14,12 +14,8 @@ package gateway
 
 import (
 	"crypto/mldsa"
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
 	"maps"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,64 +28,38 @@ import (
 	"zap-proto.io/zip"
 )
 
-// testJWKS holds a test RSA key pair and provides helpers for creating
-// signed JWTs and serving a JWKS endpoint.
-// testJWKS is a throwaway signing identity plus the key set that publishes it.
+// testJWKS is a throwaway signing identity plus the key set that publishes it:
+// an ML-DSA-65 key, the one signature IAM issues, published as an AKP JWK.
 // It signs with golang-jwt, the SAME library IAM signs with and the one
 // hanzo.ai/authz verifies with — a test that mints with a different library is
 // testing a signer the estate does not run.
 type testJWKS struct {
-	key   any // *rsa.PrivateKey (classical) or *mldsa.PrivateKey (ML-DSA-65)
+	key   *mldsa.PrivateKey
 	keyID string
 }
 
 func newTestJWKS(t *testing.T) *testJWKS {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("failed to generate RSA key: %v", err)
-	}
-	return &testJWKS{key: key, keyID: "test-key-1"}
+	return &testJWKS{key: newKey(t), keyID: "test-key-1"}
 }
 
-// newPQJWKS is the identity IAM issues under: an ML-DSA-65 key published as an
-// AKP JWK.
-func newPQJWKS(t *testing.T) *testJWKS {
+// newKey makes a fresh ML-DSA-65 signing key.
+func newKey(t *testing.T) *mldsa.PrivateKey {
 	t.Helper()
 	key, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate ML-DSA-65 key: %v", err)
 	}
-	return &testJWKS{key: key, keyID: "test-key-1"}
-}
-
-// publicJWKS renders a key set the edge's reader accepts: kty/kid/use plus the
-// modulus and exponent as base64url unsigned integers.
-func publicJWKS(kid string, pub *rsa.PublicKey) []byte {
-	data, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": kid, "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
-	}}})
-	return data
+	return key
 }
 
 // jwksJSON returns the JWKS as JSON bytes (public key only).
 func (tj *testJWKS) jwksJSON(t *testing.T) []byte {
 	t.Helper()
-	switch k := tj.key.(type) {
-	case *rsa.PrivateKey:
-		return publicJWKS(tj.keyID, &k.PublicKey)
-	case *mldsa.PrivateKey:
-		return pqJWKS(tj.keyID, k)
+	data, err := json.Marshal(map[string]any{"keys": []authz.JWK{authz.PublicJWK(tj.keyID, tj.key.PublicKey())}})
+	if err != nil {
+		t.Fatalf("marshal jwks: %v", err)
 	}
-	t.Fatalf("cannot publish a key of type %T", tj.key)
-	return nil
-}
-
-// pqJWKS renders the AKP key set IAM publishes at /v1/iam/.well-known/jwks.
-func pqJWKS(kid string, key *mldsa.PrivateKey) []byte {
-	data, _ := json.Marshal(map[string]any{"keys": []authz.JWK{authz.PublicJWK(kid, key.PublicKey())}})
 	return data
 }
 
@@ -130,13 +100,9 @@ func claimsOf(t *testing.T, c any) jwt.Claims {
 
 // signAs signs claims under an arbitrary key and kid — the shape an attacker's
 // token takes when it names a real key it does not hold.
-func signAs(t *testing.T, key any, kid string, claims any) string {
+func signAs(t *testing.T, key *mldsa.PrivateKey, kid string, claims any) string {
 	t.Helper()
-	method := jwt.SigningMethod(jwt.SigningMethodRS256)
-	if _, ok := key.(*mldsa.PrivateKey); ok {
-		method = authz.SigningMethodMLDSA65
-	}
-	tok := jwt.NewWithClaims(method, claimsOf(t, claims))
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, claimsOf(t, claims))
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(key)
 	if err != nil {
@@ -217,11 +183,16 @@ type edgeResult struct {
 	vary        string
 }
 
+// tokenReadBuffer is the header read buffer every zip app driving a bearer in these
+// tests is built with: an ML-DSA-65 JWT is about 5.5 KB and fasthttp's default
+// is 4 KiB.
+const tokenReadBuffer = 16 << 10
+
 // zipEdge runs the SAME request through the zip handler and reports the answer
 // in the same shape, so the two are comparable as values.
 func zipEdge(t *testing.T, h zip.Handler, method, path, host string, hdr map[string]string) edgeResult {
 	t.Helper()
-	z := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway"})
+	z := zip.New(zip.Config{Logger: luxlog.New("test"), AppName: "gateway", ReadBufferSize: tokenReadBuffer})
 	z.Use(h)
 	z.Raw(method, path, func(c *zip.Ctx) error { return c.String(http.StatusOK, "") })
 
