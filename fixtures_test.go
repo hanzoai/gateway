@@ -13,6 +13,7 @@ package gateway
 // in the intersection, and both halves mint the same way.
 
 import (
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -25,7 +26,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 
 	"zap-proto.io/zip"
@@ -35,10 +36,10 @@ import (
 // signed JWTs and serving a JWKS endpoint.
 // testJWKS is a throwaway signing identity plus the key set that publishes it.
 // It signs with golang-jwt, the SAME library IAM signs with and the one
-// hanzoai/authz verifies with — a test that mints with a different library is
+// hanzo.ai/authz verifies with — a test that mints with a different library is
 // testing a signer the estate does not run.
 type testJWKS struct {
-	key   *rsa.PrivateKey
+	key   any // *rsa.PrivateKey (classical) or *mldsa.PrivateKey (ML-DSA-65)
 	keyID string
 }
 
@@ -47,6 +48,17 @@ func newTestJWKS(t *testing.T) *testJWKS {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatalf("failed to generate RSA key: %v", err)
+	}
+	return &testJWKS{key: key, keyID: "test-key-1"}
+}
+
+// newPQJWKS is the identity IAM issues under: an ML-DSA-65 key published as an
+// AKP JWK.
+func newPQJWKS(t *testing.T) *testJWKS {
+	t.Helper()
+	key, err := authz.GenerateKey()
+	if err != nil {
+		t.Fatalf("failed to generate ML-DSA-65 key: %v", err)
 	}
 	return &testJWKS{key: key, keyID: "test-key-1"}
 }
@@ -65,7 +77,20 @@ func publicJWKS(kid string, pub *rsa.PublicKey) []byte {
 // jwksJSON returns the JWKS as JSON bytes (public key only).
 func (tj *testJWKS) jwksJSON(t *testing.T) []byte {
 	t.Helper()
-	return publicJWKS(tj.keyID, &tj.key.PublicKey)
+	switch k := tj.key.(type) {
+	case *rsa.PrivateKey:
+		return publicJWKS(tj.keyID, &k.PublicKey)
+	case *mldsa.PrivateKey:
+		return pqJWKS(tj.keyID, k)
+	}
+	t.Fatalf("cannot publish a key of type %T", tj.key)
+	return nil
+}
+
+// pqJWKS renders the AKP key set IAM publishes at /v1/iam/.well-known/jwks.
+func pqJWKS(kid string, key *mldsa.PrivateKey) []byte {
+	data, _ := json.Marshal(map[string]any{"keys": []authz.JWK{authz.PublicJWK(kid, key.PublicKey())}})
+	return data
 }
 
 // serveJWKS starts an httptest.Server that serves the JWKS endpoint.
@@ -105,9 +130,13 @@ func claimsOf(t *testing.T, c any) jwt.Claims {
 
 // signAs signs claims under an arbitrary key and kid — the shape an attacker's
 // token takes when it names a real key it does not hold.
-func signAs(t *testing.T, key *rsa.PrivateKey, kid string, claims any) string {
+func signAs(t *testing.T, key any, kid string, claims any) string {
 	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claimsOf(t, claims))
+	method := jwt.SigningMethod(jwt.SigningMethodRS256)
+	if _, ok := key.(*mldsa.PrivateKey); ok {
+		method = authz.SigningMethodMLDSA65
+	}
+	tok := jwt.NewWithClaims(method, claimsOf(t, claims))
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(key)
 	if err != nil {

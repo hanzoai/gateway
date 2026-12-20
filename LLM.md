@@ -232,7 +232,7 @@ with `aud = <client_id>` (the seeded app name: `hanzo-app`, `hanzo-console`,
 fixed audience (`https://api.hanzo.ai`) rejected EVERY normal user JWT (cowork
 AI 401, user billing 401).
 
-- Single source of truth: hanzoai/authz/edge.DefaultAudiences` (the known user-facing
+- Single source of truth: hanzo.ai/authz/edge.DefaultAudiences` (the known user-facing
   client_ids + `https://api.hanzo.ai`) and `token.AudiencesFromEnv()`. Shared
   by the gin/Lura middleware (`auth_middleware.go`), the relay gate
   (`gate.go`) and the unified-binary mount (`mount.go`). One implementation,
@@ -406,7 +406,7 @@ and downgrades the running gateway — live is ahead of the manifest).
 
 **Audience is enforced ONLY at the Go edge, and there is nowhere else it could
 be.** `NewAuthMiddleware` validates `aud` against an ANY-of allowlist
-(hanzoai/authz/edge.DefaultAudiences`, go-jose v4 `AnyAudience`): a token passes
+(hanzo.ai/authz/edge.DefaultAudiences`, go-jose v4 `AnyAudience`): a token passes
 when its single `aud=<client_id>` matches ANY entry. The config-declared
 `auth/validator` (krakend-jose → go-auth0 → go-jose **v3**) validated audience
 with ALL-semantics — the token had to carry EVERY configured `aud`, and IAM
@@ -564,7 +564,7 @@ Why, in order of how much it mattered:
   referenced `configs/hanzo/ingress.json`, `/usr/bin/ingress` or the
   `hanzo-ingress` workload from this repo, and no CI built it.
 - **Two edges meant two auth surfaces.** Its gate was a second caller of
-  `hanzoai/authz/edge` with its own env, on a host nothing else knew about.
+  `hanzo.ai/authz/edge` with its own env, on a host nothing else knew about.
 
 `k8s/hanzo/service.yaml` also lost its `hanzo-ingress` LoadBalancer: it selected
 these gateway pods on :80/:443 and forwarded :443 to a plaintext :8080. HTTP

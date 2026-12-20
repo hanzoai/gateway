@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanzoai/authz"
-	authzedge "github.com/hanzoai/authz/edge"
 	"github.com/hanzoai/gateway/v2/token"
+	"hanzo.ai/authz"
+	authzedge "hanzo.ai/authz/edge"
 	"lux.network/zap/forward"
 )
 

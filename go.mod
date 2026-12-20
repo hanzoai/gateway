@@ -20,7 +20,6 @@ require (
 	github.com/google/martian v2.1.1-0.20190517191504-25dcb96d9e51+incompatible
 	github.com/google/uuid v1.6.1-0.20241114170450-2d3c2a9cc518
 	github.com/hanzo-ds/go v1.0.1
-	github.com/hanzoai/authz v1.10.47
 	github.com/hanzoai/ha v1.0.1
 	github.com/hashicorp/golang-lru v1.0.2
 	github.com/influxdata/influxdb v1.11.6
@@ -61,6 +60,7 @@ require (
 	golang.org/x/sync v0.22.0
 	golang.org/x/text v0.40.0
 	gopkg.in/yaml.v3 v3.0.1
+	hanzo.ai/authz v1.10.51-0.20261220101423-a40996970c84
 	lux.network/log v1.6.5
 	lux.network/metric v1.11.5
 	lux.network/zap v1.2.14

@@ -7,7 +7,7 @@
 // envelope so the backend trusts the edge. forward.Relay then re-emits
 // the Forward with that identity and ships it to the chosen backend.
 //
-// One auth implementation: the gate reuses hanzoai/authz/edge (the same
+// One auth implementation: the gate reuses hanzo.ai/authz/edge (the same
 // JWKS cache + JWT validation + token extraction shared with hanzoai/ingress
 // and the gin/Lura middleware) and gateway's own permission bit-field
 // math (computePermissionsBitField / permissionBits). No second copy.
@@ -27,8 +27,8 @@ import (
 
 	"lux.network/zap/forward"
 
-	"github.com/hanzoai/authz"
-	"github.com/hanzoai/authz/edge"
+	"hanzo.ai/authz"
+	"hanzo.ai/authz/edge"
 )
 
 // newGate builds the forward.Gate from an AuthConfig. The JWKS cache is

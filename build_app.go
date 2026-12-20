@@ -68,7 +68,7 @@ type RelayDeps struct {
 //   - forward.RegisterReversePushHandler(node): routes backend→gateway
 //     Push frames (SSE / WebSocket) back to the originating client conn.
 //
-// The gate reuses hanzoai/authz/edge + this gateway's money bit-field math;
+// The gate reuses hanzo.ai/authz/edge + this gateway's money bit-field math;
 // there is exactly one auth implementation. pick routes /v1/base/* to the
 // base peer, everything else to cloud.
 func RegisterRelay(deps RelayDeps) error {
@@ -120,6 +120,8 @@ func BuildApp(deps RouterDeps) (*zip.App, error) {
 		ServerHeader:          NeutralServerBrand,
 		DisableStartupMessage: true,
 		AppName:               "gateway",
+		// An ML-DSA-65 bearer is about 5.5 KB; fasthttp's 4 KiB default would answer it 431.
+		ReadBufferSize: 16 << 10,
 	})
 	// No request logger here: an app reports because it serves. zip installs the
 	// report at build, outermost, so it observes the requests that match no route

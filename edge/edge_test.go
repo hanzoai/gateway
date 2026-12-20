@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 	zaplib "lux.network/zap"
 	"lux.network/zap/forward"
 	"lux.network/zap/handshake"

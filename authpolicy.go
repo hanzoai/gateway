@@ -39,9 +39,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hanzoai/authz"
-	"github.com/hanzoai/authz/edge"
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
+	"hanzo.ai/authz"
+	"hanzo.ai/authz/edge"
 )
 
 // authEnabled reports whether the edge enforces this policy, from AUTH_ENABLED.
@@ -217,7 +217,7 @@ func (g *authGate) admit(method, host, path string, h Headers) *refusal {
 	ledgerOrg := claims.LedgerOrg(selectedOrg)
 	userID := claims.UserID()
 
-	// ONE write, from the one place that decides it (identity.go → hanzoai/authz/edge).
+	// ONE write, from the one place that decides it (identity.go → hanzo.ai/authz/edge).
 	writeIdentity(h, claims, selectedOrg)
 
 	return g.balance(path, ledgerOrg, userID)

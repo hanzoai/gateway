@@ -5,10 +5,10 @@ import (
 
 	"github.com/valyala/fasthttp"
 
-	"github.com/hanzoai/authz"
-	"github.com/hanzoai/authz/edge"
 	gwedge "github.com/hanzoai/gateway/v2/edge"
 	"github.com/hanzoai/gateway/v2/token"
+	"hanzo.ai/authz"
+	"hanzo.ai/authz/edge"
 )
 
 // Headers is the canonical mutable, enumerable edge header interface, aliased

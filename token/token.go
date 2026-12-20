@@ -2,8 +2,8 @@
 // audiences it accepts, and the keys it verifies against.
 //
 // It is deliberately thin. The identity DECISION — what a claim means, which org a
-// request acts in, who pays, which headers get written — lives in hanzoai/authz and
-// hanzoai/authz/edge, because three consumers each having their own reading of one
+// request acts in, who pays, which headers get written — lives in hanzo.ai/authz and
+// hanzo.ai/authz/edge, because three consumers each having their own reading of one
 // contract is what drifted into a live escalation. What is left here is the part
 // that is genuinely this deployment's: the ISSUER and AUDIENCE policy, named by the
 // environment variables this deployment already sets.
@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanzoai/authz/edge"
+	"hanzo.ai/authz/edge"
 )
 
 // Config is the edge's verification policy.
@@ -127,7 +127,7 @@ func accepts(allow []string, want string) bool {
 }
 
 // NewValidator builds the edge's verifier from cfg. The check itself lives in
-// hanzoai/authz/edge — this package's whole job is turning THIS deployment's
+// hanzo.ai/authz/edge — this package's whole job is turning THIS deployment's
 // environment into the values it takes, which is the only part that is ours.
 func NewValidator(cfg Config) *edge.Verifier {
 	return edge.NewVerifier(cfg.JWKSURL, cfg.Issuers, cfg.Audiences, cfg.JWKSTTL)

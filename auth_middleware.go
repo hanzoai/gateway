@@ -76,7 +76,7 @@ type AuthConfig struct {
 }
 
 // hanzoJWTClaims and the JWKS cache, token validation, extraction, and the
-// identity-header trust boundary live in hanzoai/authz + hanzoai/authz/edge (the
+// identity-header trust boundary live in hanzo.ai/authz + hanzo.ai/authz/edge (the
 // edge-auth implementation shared with the estate). Thin shims preserving
 // the symbols this file and its tests use are in auth_compat.go.
 
@@ -421,6 +421,6 @@ func (c AuthConfig) Validate() error {
 // (mount.go) and gin for the legacy Lura edge (legacy_transports.go).
 //
 // validateToken, the JWKS cache, the identity-header trust boundary,
-// the API-key test, and the token extractors live in hanzoai/authz/edge — the one
+// the API-key test, and the token extractors live in hanzo.ai/authz/edge — the one
 // edge-auth implementation shared with the estate. The thin shims that keep
 // this file's symbols stable are in auth_compat.go.

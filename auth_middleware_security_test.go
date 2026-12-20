@@ -32,8 +32,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/hanzoai/authz"
 	"github.com/hanzoai/gateway/v2/token"
+	"hanzo.ai/authz"
 )
 
 // setupMiddlewareWithJWKS creates a gin engine with the auth middleware
