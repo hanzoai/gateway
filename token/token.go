@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanzoai/authz/edge"
+	"hanzo.ai/authz/edge"
 )
 
 // Config is the edge's verification policy.

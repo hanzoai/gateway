@@ -21,8 +21,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanzoai/authz/edge"
 	gwedge "github.com/hanzoai/gateway/v2/edge"
+	"hanzo.ai/authz/edge"
 )
 
 // WidgetSecurityConfig holds configuration for widget key rate limiting

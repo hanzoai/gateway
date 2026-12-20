@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 )
 
 type sudoCase struct {

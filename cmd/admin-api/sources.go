@@ -15,7 +15,7 @@ import (
 
 	"github.com/hanzoai/gateway/v2/iam"
 
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 )
 
 // aggregator is the write side: it pulls every product's identity, usage and

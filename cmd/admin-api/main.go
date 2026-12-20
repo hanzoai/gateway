@@ -30,8 +30,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanzoai/authz/edge"
 	"github.com/hanzoai/gateway/v2/token"
+	"hanzo.ai/authz/edge"
 )
 
 type config struct {

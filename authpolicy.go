@@ -39,9 +39,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/hanzoai/authz"
-	"github.com/hanzoai/authz/edge"
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
+	"hanzo.ai/authz"
+	"hanzo.ai/authz/edge"
 )
 
 // authEnabled reports whether the edge enforces this policy, from AUTH_ENABLED.

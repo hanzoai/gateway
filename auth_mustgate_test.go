@@ -28,7 +28,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 
 	"github.com/hanzoai/gateway/v2/internal/lura/config"
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"

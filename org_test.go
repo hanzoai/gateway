@@ -22,7 +22,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/hanzoai/authz"
+	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 
 	"zap-proto.io/zip"

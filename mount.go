@@ -21,8 +21,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hanzoai/authz/edge"
 	"github.com/hanzoai/gateway/v2/token"
+	"hanzo.ai/authz/edge"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
