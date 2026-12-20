@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/authz/edge"
 )
 
@@ -129,8 +130,11 @@ func accepts(allow []string, want string) bool {
 // NewValidator builds the edge's verifier from cfg. The check itself lives in
 // hanzo.ai/authz/edge — this package's whole job is turning THIS deployment's
 // environment into the values it takes, which is the only part that is ours.
+//
+// It reads ML-DSA-65 and, until IAM's issuance has moved to it and the tokens
+// signed before have expired, the classical RS/ES tokens of live sessions.
 func NewValidator(cfg Config) *edge.Verifier {
-	return edge.NewVerifier(cfg.JWKSURL, cfg.Issuers, cfg.Audiences, cfg.JWKSTTL)
+	return edge.NewVerifier(cfg.JWKSURL, cfg.Issuers, cfg.Audiences, cfg.JWKSTTL, authz.WithLegacyClassicalCrypto())
 }
 
 // ErrNoToken is the edge's sentinel, re-exported so a caller that already imports
