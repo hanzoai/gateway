@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"hanzo.ai/ttl"
 )
 
 type edgeChargeCtxKey uint8
@@ -81,6 +83,18 @@ type RateLimitFunc func(r *http.Request) RateLimitDecision
 // Allow calls f(r).
 func (f RateLimitFunc) Allow(r *http.Request) RateLimitDecision { return f(r) }
 
+// DefaultWindowMaxKeys caps in-memory per-key buckets in WindowLimiter so
+// high-cardinality floods can never cause unbounded memory growth.
+const DefaultWindowMaxKeys = 65536
+
+// WindowStore is an optional distributed KV backend for WindowLimiter. When
+// configured and healthy, Increment atomically increments key's counter within
+// window and returns the updated count and window reset time. On error,
+// WindowLimiter falls back transparently to its bounded local ttl.Cache.
+type WindowStore interface {
+	Increment(ctx context.Context, key string, limit int, window time.Duration) (count int, resetAt time.Time, err error)
+}
+
 // WindowLimiterConfig configures a per-key sliding-window RateLimiter.
 type WindowLimiterConfig struct {
 	// MaxRequests is the maximum requests allowed per key within Window.
@@ -89,6 +103,11 @@ type WindowLimiterConfig struct {
 	Window time.Duration
 	// GlobalMax optionally caps total requests across all keys within Window.
 	GlobalMax int
+	// MaxKeys bounds the in-memory per-key LRU bucket cache (default: 65536).
+	MaxKeys int
+	// Store optionally backs per-key enforcement with a distributed KV store,
+	// falling back to the bounded local ttl.Cache on nil or transient error.
+	Store WindowStore
 	// KeyFunc extracts the rate-limit bucket key from r (default: client IP).
 	KeyFunc func(r *http.Request) string
 	// Now overrides time.Now for deterministic testing.
@@ -118,14 +137,15 @@ func (w *slidingWindow) resetAt(now time.Time, window time.Duration) time.Time {
 	return w.stamps[0].Add(window)
 }
 
-// WindowLimiter is a concurrency-safe in-memory per-key sliding-window
-// RateLimiter with amortized lazy eviction and zero background goroutines.
+// WindowLimiter is the canonical concurrency-safe sliding-window RateLimiter
+// for hanzoai/gateway. Per-key local state is strictly bounded by a
+// hanzo.ai/ttl LRU cache (zero background goroutines, O(1) eviction), with
+// optional distributed KV enforcement via WindowStore.
 type WindowLimiter struct {
 	mu      sync.Mutex
 	cfg     WindowLimiterConfig
-	windows map[string]*slidingWindow
+	windows *ttl.Cache[string, *slidingWindow]
 	global  slidingWindow
-	ops     uint64
 }
 
 // NewWindowLimiter constructs a WindowLimiter from cfg.
@@ -133,16 +153,32 @@ func NewWindowLimiter(cfg WindowLimiterConfig) *WindowLimiter {
 	if cfg.Window <= 0 {
 		cfg.Window = time.Minute
 	}
+	if cfg.MaxKeys <= 0 {
+		cfg.MaxKeys = DefaultWindowMaxKeys
+	}
 	if cfg.KeyFunc == nil {
 		cfg.KeyFunc = DefaultClientIP
 	}
-	if cfg.Now == nil {
+	entryTTL := cfg.Window
+	if cfg.Now != nil {
+		// Deterministic clock tests drive expiry through slidingWindow.prune(now).
+		entryTTL = 0
+	} else {
 		cfg.Now = time.Now
 	}
 	return &WindowLimiter{
 		cfg:     cfg,
-		windows: make(map[string]*slidingWindow),
+		windows: ttl.New[string, *slidingWindow](cfg.MaxKeys, entryTTL),
 	}
+}
+
+// Len returns the number of active per-key buckets currently retained in the
+// bounded local cache.
+func (l *WindowLimiter) Len() int {
+	if l == nil || l.windows == nil {
+		return 0
+	}
+	return l.windows.Len()
 }
 
 // Allow evaluates both global and per-key sliding windows for r.
@@ -150,9 +186,47 @@ func (l *WindowLimiter) Allow(r *http.Request) RateLimitDecision {
 	if l == nil || l.cfg.MaxRequests <= 0 {
 		return RateLimitDecision{Allowed: true}
 	}
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	return l.AllowKey(ctx, l.cfg.KeyFunc(r))
+}
+
+// AllowKey evaluates both global and per-key limits for key directly, allowing
+// non-HTTP (ZAP/gRPC) gateway entrypoints to share the exact same limiter.
+func (l *WindowLimiter) AllowKey(ctx context.Context, key string) RateLimitDecision {
+	if l == nil || l.cfg.MaxRequests <= 0 {
+		return RateLimitDecision{Allowed: true}
+	}
 
 	now := l.cfg.Now()
-	key := l.cfg.KeyFunc(r)
+
+	if l.cfg.Store != nil {
+		count, resetAt, err := l.cfg.Store.Increment(ctx, key, l.cfg.MaxRequests, l.cfg.Window)
+		if err == nil {
+			if resetAt.IsZero() {
+				resetAt = now.Add(l.cfg.Window)
+			}
+			if count > l.cfg.MaxRequests {
+				return RateLimitDecision{
+					Allowed:    false,
+					Limit:      l.cfg.MaxRequests,
+					Remaining:  0,
+					ResetAt:    resetAt,
+					RetryAfter: max(resetAt.Sub(now), time.Second),
+					Code:       "rate_limited",
+					Message:    "Rate limit exceeded",
+				}
+			}
+			return RateLimitDecision{
+				Allowed:   true,
+				Limit:     l.cfg.MaxRequests,
+				Remaining: max(l.cfg.MaxRequests-count, 0),
+				ResetAt:   resetAt,
+			}
+		}
+	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -174,10 +248,9 @@ func (l *WindowLimiter) Allow(r *http.Request) RateLimitDecision {
 		}
 	}
 
-	w, ok := l.windows[key]
-	if !ok {
+	w, ok := l.windows.Get(key)
+	if !ok || w == nil {
 		w = &slidingWindow{}
-		l.windows[key] = w
 	}
 	count := w.prune(now, l.cfg.Window)
 	if count >= l.cfg.MaxRequests {
@@ -195,17 +268,9 @@ func (l *WindowLimiter) Allow(r *http.Request) RateLimitDecision {
 	}
 
 	w.stamps = append(w.stamps, now)
+	l.windows.Set(key, w)
 	if l.cfg.GlobalMax > 0 {
 		l.global.stamps = append(l.global.stamps, now)
-	}
-
-	l.ops++
-	if l.ops&0xff == 0 && len(l.windows) > 1024 {
-		for k, sw := range l.windows {
-			if sw.prune(now, l.cfg.Window) == 0 {
-				delete(l.windows, k)
-			}
-		}
 	}
 
 	rem := max(l.cfg.MaxRequests-len(w.stamps), 0)
