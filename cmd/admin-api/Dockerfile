@@ -14,17 +14,16 @@ RUN apk --no-cache add git
 COPY . /app
 WORKDIR /app
 
-# Private cross-repo modules (hanzoai/cloud, hanzoai/datastore-go) are fetched
-# via authenticated git (gh_token secret). Everything else resolves through the
-# public proxy and is verified against sum.golang.org.
+# Private cross-repo modules are fetched via authenticated git (GIT_AUTH_TOKEN
+# secret, matching the root Dockerfile and platform.hanzo.ai's runner).
 ENV GOPRIVATE=github.com/hanzoai/*
 
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    --mount=type=secret,id=gh_token \
-    if [ -s /run/secrets/gh_token ]; then \
+    --mount=type=secret,id=GIT_AUTH_TOKEN \
+    if [ -s /run/secrets/GIT_AUTH_TOKEN ]; then \
       export GIT_CONFIG_COUNT=1 \
-             GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/gh_token)@github.com/.insteadOf" \
+             GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/GIT_AUTH_TOKEN)@github.com/.insteadOf" \
              GIT_CONFIG_VALUE_0="https://github.com/"; \
     fi; \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \

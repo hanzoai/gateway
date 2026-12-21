@@ -157,7 +157,8 @@ func newJWKClientOptions(cfg SecretProviderConfig) (JWKClientOptions, error) {
 
 	tlsConfig := &tls.Config{
 		CipherSuites:       cfg.Cs,
-		MinVersion:         tls.VersionTLS12,
+		MinVersion:         tls.VersionTLS13,
+		CurvePreferences:   []tls.CurveID{tls.X25519MLKEM768, tls.X25519},
 		InsecureSkipVerify: cfg.AllowInsecure, // skipcq: GSC-G402
 		RootCAs:            rootCAs,
 	}

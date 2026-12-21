@@ -1,4 +1,4 @@
-.PHONY: all build test help deploy deploy-hanzo deploy-lux apply-hanzo apply-lux validate status clean docker
+.PHONY: all build run vet test help deploy deploy-hanzo deploy-lux apply-hanzo apply-lux validate status clean docker
 
 BIN_NAME := gateway
 OS := $(shell uname | tr '[:upper:]' '[:lower:]')
@@ -6,7 +6,7 @@ MODULE := github.com/hanzoai/gateway
 VERSION := 2.13.0
 SCHEMA_VERSION := $(shell echo "${VERSION}" | cut -d '.' -f 1,2)
 GIT_COMMIT = $(shell git rev-parse --short=7 HEAD 2>/dev/null)
-GOLANG_VERSION := 1.26.3
+GOLANG_VERSION := 1.27.1
 ALPINE_VERSION := 3.23
 GLIBC_VERSION := $(shell sh find_glibc.sh 2>/dev/null || echo "unknown")
 
@@ -75,6 +75,14 @@ build: ## Build the gateway binary (legacy HTTP edge; BUILD_TAGS=legacy)
 # defined". So the harness is invoked on its own.
 TESTS_PKG := ./tests
 STARTUP_WAIT ?= 30s
+
+run: build ## Run gateway locally with configs/example/gateway.json (zero required env)
+	./$(BIN_NAME) run -c configs/example/gateway.json
+
+vet: ## Run go vet on both default and legacy builds
+	go vet -mod=readonly ./...
+	go vet -mod=readonly -tags "${BUILD_TAGS}" ./...
+
 test: build ## Build and run tests (both builds: the legacy edge and the default relay)
 	go test -mod=readonly -tags "${BUILD_TAGS}" -count=1 -v $(shell go list -tags "${BUILD_TAGS}" ./... | grep -v '/tests$$')
 	go test -mod=readonly -tags "${BUILD_TAGS}" -count=1 ${TESTS_PKG} -args -gateway_startup_wait=${STARTUP_WAIT}
@@ -139,7 +147,7 @@ docker-push-hanzo: docker-hanzo ## Build and push hanzo gateway
 
 ## Validation
 
-validate: ## Validate all configs
+validate: build ## Validate all configs
 	./$(BIN_NAME) check -c configs/example/gateway.json
 	./$(BIN_NAME) check -c configs/lux/gateway.json
 

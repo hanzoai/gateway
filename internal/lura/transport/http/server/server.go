@@ -312,9 +312,8 @@ func parseCipherSuites(cipherSuites []uint16) []uint16 {
 var (
 	onceTransportConfig sync.Once
 	defaultCurves       = []tls.CurveID{
-		tls.CurveP521,
-		tls.CurveP384,
-		tls.CurveP256,
+		tls.X25519MLKEM768,
+		tls.X25519,
 	}
 	defaultCipherSuites = []uint16{
 		tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,

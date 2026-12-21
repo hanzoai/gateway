@@ -42,6 +42,7 @@ func NewCheckCmd(rawSchema string) Command {
 }
 
 func checkFunc(cmd *cobra.Command, _ []string) { // skipcq: GO-R1005
+	cfgFile = resolveConfigFile()
 	if cfgFile == "" {
 		cmd.Println(errorMsg("Please, provide the path to the configuration file with --config or see all the options with --help"))
 		os.Exit(1) // skipcq: RVV-A0003
