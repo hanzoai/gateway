@@ -61,6 +61,7 @@ require (
 	golang.org/x/text v0.40.0
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/authz v1.10.59
+	hanzo.ai/ttl v0.1.0
 	lux.network/log v1.6.5
 	lux.network/metric v1.11.5
 	lux.network/zap v1.2.14
