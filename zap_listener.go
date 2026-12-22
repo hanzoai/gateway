@@ -85,9 +85,10 @@ func StartZapListener(cfg ZapListenerConfig) error {
 
 	tlsCfg := &tls.Config{
 		MinVersion: tls.VersionTLS13,
+		MaxVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{
-			tls.X25519MLKEM768, // PQ hybrid (Go 1.24+)
-			tls.X25519,         // fallback
+			tls.MLKEM1024,
+			tls.X25519MLKEM768,
 		},
 		Certificates: []tls.Certificate{cert},
 	}

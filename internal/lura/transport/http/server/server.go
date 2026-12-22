@@ -200,10 +200,9 @@ func ParseTLSConfigWithLogger(cfg *config.TLS, logger logging.Logger) *tls.Confi
 	}
 
 	tlsConfig := &tls.Config{
-		MinVersion:       parseTLSVersion(cfg.MinVersion),
-		MaxVersion:       parseTLSVersion(cfg.MaxVersion),
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
 		CurvePreferences: parseCurveIDs(cfg.CurvePreferences),
-		CipherSuites:     parseCipherSuites(cfg.CipherSuites),
 	}
 	if !cfg.EnableMTLS {
 		return tlsConfig
@@ -233,10 +232,9 @@ func ParseClientTLSConfigWithLogger(cfg *config.ClientTLS, logger logging.Logger
 	return &tls.Config{
 		InsecureSkipVerify: cfg.AllowInsecureConnections,
 		RootCAs:            loadCertPool(cfg.DisableSystemCaPool, cfg.CaCerts, logger),
-		MinVersion:         parseTLSVersion(cfg.MinVersion),
-		MaxVersion:         parseTLSVersion(cfg.MaxVersion),
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
 		CurvePreferences:   parseCurveIDs(cfg.CurvePreferences),
-		CipherSuites:       parseCipherSuites(cfg.CipherSuites),
 		Certificates:       loadClientCerts(cfg.ClientCerts, logger),
 	}
 }
@@ -276,58 +274,24 @@ func loadClientCerts(certFiles []config.ClientTLSCert, logger logging.Logger) []
 	return certs
 }
 
-func parseTLSVersion(key string) uint16 {
-	if v, ok := versions[key]; ok {
-		return v
-	}
-	return tls.VersionTLS13
-}
-
 func parseCurveIDs(curvePreferences []uint16) []tls.CurveID {
-	l := len(curvePreferences)
-	if l == 0 {
-		return defaultCurves
+	curves := make([]tls.CurveID, 0, len(curvePreferences))
+	for _, raw := range curvePreferences {
+		id := tls.CurveID(raw)
+		if id == tls.MLKEM1024 || id == tls.X25519MLKEM768 {
+			curves = append(curves, id)
+		}
 	}
-
-	curves := make([]tls.CurveID, len(curvePreferences))
-	for i := range curves {
-		curves[i] = tls.CurveID(curvePreferences[i])
+	if len(curves) == 0 {
+		return append([]tls.CurveID(nil), defaultCurves...)
 	}
 	return curves
-}
-
-func parseCipherSuites(cipherSuites []uint16) []uint16 {
-	l := len(cipherSuites)
-	if l == 0 {
-		return defaultCipherSuites
-	}
-
-	cs := make([]uint16, l)
-	for i := range cs {
-		cs[i] = uint16(cipherSuites[i])
-	}
-	return cs
 }
 
 var (
 	onceTransportConfig sync.Once
 	defaultCurves       = []tls.CurveID{
+		tls.MLKEM1024,
 		tls.X25519MLKEM768,
-		tls.X25519,
-	}
-	defaultCipherSuites = []uint16{
-		tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-		tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-		tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-		tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,
-		tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,
-	}
-	versions = map[string]uint16{
-		"SSL3.0": tls.VersionSSL30,
-		"TLS10":  tls.VersionTLS10,
-		"TLS11":  tls.VersionTLS11,
-		"TLS12":  tls.VersionTLS12,
-		"TLS13":  tls.VersionTLS13,
 	}
 )

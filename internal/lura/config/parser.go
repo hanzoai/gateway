@@ -211,8 +211,6 @@ func (p *parseableServiceConfig) normalize() ServiceConfig {
 			MinVersion:               p.TLS.MinVersion,
 			MaxVersion:               p.TLS.MaxVersion,
 			CurvePreferences:         p.TLS.CurvePreferences,
-			PreferServerCipherSuites: p.TLS.PreferServerCipherSuites,
-			CipherSuites:             p.TLS.CipherSuites,
 			EnableMTLS:               p.TLS.EnableMTLS,
 			DisableSystemCaPool:      p.TLS.DisableSystemCaPool,
 		}
@@ -228,7 +226,6 @@ func (p *parseableServiceConfig) normalize() ServiceConfig {
 			MinVersion:               p.ClientTLS.MinVersion,
 			MaxVersion:               p.ClientTLS.MaxVersion,
 			CurvePreferences:         p.ClientTLS.CurvePreferences,
-			CipherSuites:             p.ClientTLS.CipherSuites,
 			ClientCerts:              make([]ClientTLSCert, 0, len(p.ClientTLS.ClientCerts)),
 		}
 		for _, cc := range p.ClientTLS.ClientCerts {
