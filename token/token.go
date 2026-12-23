@@ -10,6 +10,8 @@
 package token
 
 import (
+	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -82,11 +84,22 @@ func AudiencesFromEnv() []string {
 // on the IAM authority.
 func ConfigFromEnv() Config {
 	return Config{
-		JWKSURL:   envOr("AUTH_JWKS_URL", "https://hanzo.id/v1/iam/.well-known/jwks"),
+		JWKSURL:   KeysURL("AUTH_JWKS_URL", "https://hanzo.id/v1/iam/.well-known/jwks"),
 		Issuers:   IssuersFromEnv(),
 		Audiences: AudiencesFromEnv(),
 		JWKSTTL:   15 * time.Minute,
 	}
+}
+
+// KeysURL reads the key set URL from the environment variable name, or dflt when it is
+// unset. It panics on anything but https: whoever can answer a plain http fetch chooses
+// the keys the edge trusts, so a process configured that way does not start.
+func KeysURL(name, dflt string) string {
+	raw := envOr(name, dflt)
+	if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" {
+		panic(fmt.Sprintf("%s must be an https URL, got %q", name, raw))
+	}
+	return raw
 }
 
 // IssuersFromEnv resolves the trusted-issuer allowlist: AUTH_ISSUER (the primary),

@@ -1,6 +1,7 @@
 package token
 
-// The edge verifies the token IAM signs: ML-DSA-65 as registered JOSE (alg
+// The edge verifies the tokens IAM signs, ML-DSA-65 under both of its spellings and
+// nothing else. The registered JOSE form (alg
 // "ML-DSA-65", an AKP JWK, a 3309-byte signature over the JWS signing input with
 // an empty context). These tests drive it through NewValidator, the one place the
 // gateway builds a verifier, against a JWKS served over HTTP.
@@ -143,16 +144,18 @@ func TestPQTokenRefusals(t *testing.T) {
 
 	hdr := func(alg string) map[string]any { return map[string]any{"alg": alg, "kid": pqKid, "typ": "JWT"} }
 	cases := map[string]string{
-		"wrong key":           signPQ(t, other, pqKid),
-		"tampered payload":    tampered,
-		"signature too short": short,
-		"signature too long":  long,
-		"no kid":              signPQ(t, key, ""),
-		"unknown kid":         signPQ(t, key, "someone-else"),
-		"retired alg name":    forge(t, hdr("MLDSA65"), signWith(t, key, "")),
-		"alg none":            forge(t, hdr("none"), nil),
-		"HS256":               forge(t, hdr("HS256"), func([]byte) []byte { return make([]byte, 32) }),
-		"context-bound sig":   forge(t, hdr("ML-DSA-65"), signWith(t, key, "iam")),
+		"wrong key":                  signPQ(t, other, pqKid),
+		"tampered payload":           tampered,
+		"signature too short":        short,
+		"signature too long":         long,
+		"no kid":                     signPQ(t, key, ""),
+		"unknown kid":                signPQ(t, key, "someone-else"),
+		"retired alg, wrong key":     forge(t, hdr("MLDSA65"), signWith(t, other, "")),
+		"retired alg, context-bound": forge(t, hdr("MLDSA65"), signWith(t, key, "iam")),
+		"retired alg, no kid":        forge(t, map[string]any{"alg": "MLDSA65", "typ": "JWT"}, signWith(t, key, "")),
+		"alg none":                   forge(t, hdr("none"), nil),
+		"HS256":                      forge(t, hdr("HS256"), func([]byte) []byte { return make([]byte, 32) }),
+		"context-bound sig":          forge(t, hdr("ML-DSA-65"), signWith(t, key, "iam")),
 	}
 	for name, raw := range cases {
 		if _, err := v.VerifyRaw(raw); err == nil {
@@ -161,8 +164,9 @@ func TestPQTokenRefusals(t *testing.T) {
 	}
 }
 
-// A JWKS entry that is not an AKP ML-DSA-65 key resolves to NO key. It must not
-// fail the set: the valid key beside it still verifies.
+// A JWKS entry that is neither an AKP ML-DSA-65 key nor the first MLDSA form
+// resolves to NO key. It must not fail the set: the valid key beside it still
+// verifies.
 func TestRetiredAndMalformedJWKsResolveNoKey(t *testing.T) {
 	key := newKey(t)
 	good := authz.PublicJWK(pqKid, key.PublicKey())
@@ -178,7 +182,8 @@ func TestRetiredAndMalformedJWKsResolveNoKey(t *testing.T) {
 	rsaN := b64.EncodeToString(rsaKey.N.Bytes())
 	ecXY := b64.EncodeToString(ecKey.X.FillBytes(make([]byte, 32)))
 	bad := []map[string]any{
-		{"kty": "MLDSA", "kid": pqKid, "use": "sig", "alg": "MLDSA65", "x": good.Pub},
+		{"kty": "MLDSA", "kid": pqKid, "use": "sig", "alg": "MLDSA65", "x": good.Pub[:len(good.Pub)-4]},
+		{"kty": "MLDSA", "kid": pqKid, "use": "sig", "alg": "ML-DSA-65", "x": good.Pub},
 		{"kty": "AKP", "kid": pqKid, "use": "sig", "alg": "MLDSA65", "pub": good.Pub},
 		{"kty": "AKP", "kid": pqKid, "use": "sig", "pub": good.Pub},
 		{"kty": "AKP", "kid": pqKid, "use": "enc", "alg": "ML-DSA-65", "pub": good.Pub},
@@ -249,5 +254,58 @@ func TestClassicalTokensAreRefused(t *testing.T) {
 		if _, err := publish(t, body).VerifyRaw(raw); err == nil {
 			t.Errorf("%s token accepted", c.name)
 		}
+	}
+}
+
+// The first spelling IAM issued is read until its tokens have expired everywhere:
+// header alg "MLDSA65", the key published as kty "MLDSA" with the raw public key in
+// x. Every token IAM signs has this shape today.
+func TestRetiredSpellingIsAccepted(t *testing.T) {
+	key, other := newKey(t), newKey(t)
+	set := func(k *mldsa.PrivateKey) []byte {
+		body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
+			"kty": "MLDSA", "kid": pqKid, "use": "sig", "alg": "MLDSA65", "x": b64.EncodeToString(k.PublicKey().Bytes()),
+		}}})
+		return body
+	}
+	retired := forge(t, map[string]any{"alg": "MLDSA65", "kid": pqKid, "typ": "JWT"}, signWith(t, key, ""))
+
+	claims, err := publish(t, set(key)).VerifyRaw(retired)
+	if err != nil {
+		t.Fatalf("retired-spelling token refused: %v", err)
+	}
+	if claims.Subject != "uuid-alice" {
+		t.Fatalf("claims = %+v", claims)
+	}
+	// A retired-form key still verifies a token in the registered form, and the
+	// retired label verifies against a key published in the registered form.
+	if _, err := publish(t, set(key)).VerifyRaw(signPQ(t, key, pqKid)); err != nil {
+		t.Errorf("registered-form token refused under a retired-form key: %v", err)
+	}
+	if _, err := publish(t, akpSet(t, key)).VerifyRaw(retired); err != nil {
+		t.Errorf("retired-label token refused under a registered-form key: %v", err)
+	}
+	if _, err := publish(t, set(other)).VerifyRaw(retired); err == nil {
+		t.Error("retired-spelling token accepted under another key")
+	}
+}
+
+// Whoever can answer a plain http fetch chooses the keys the edge trusts.
+func TestKeysURLRefusesPlainHTTP(t *testing.T) {
+	const dflt = "https://hanzo.id/v1/iam/.well-known/jwks"
+	t.Setenv("AUTH_JWKS_URL", "")
+	if got := KeysURL("AUTH_JWKS_URL", dflt); got != dflt {
+		t.Fatalf("KeysURL = %q, want the default", got)
+	}
+	for _, bad := range []string{"http://iam.hanzo.svc/v1/iam/.well-known/jwks", "https:///jwks", "hanzo.id/jwks"} {
+		t.Setenv("AUTH_JWKS_URL", bad)
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%q was accepted", bad)
+				}
+			}()
+			ConfigFromEnv()
+		}()
 	}
 }

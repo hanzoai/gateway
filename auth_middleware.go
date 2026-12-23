@@ -272,10 +272,7 @@ func billingPathMatch(path string, prefixes []string) bool {
 func DefaultAuthConfig() AuthConfig {
 	enabled := authEnabled()
 
-	jwksURL := os.Getenv("AUTH_JWKS_URL")
-	if jwksURL == "" {
-		jwksURL = "https://hanzo.id/v1/iam/.well-known/jwks"
-	}
+	jwksURL := token.KeysURL("AUTH_JWKS_URL", "https://hanzo.id/v1/iam/.well-known/jwks")
 
 	issuer := os.Getenv("AUTH_ISSUER")
 	if issuer == "" {

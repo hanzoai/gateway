@@ -235,7 +235,7 @@ func authConfigFromEnv(deps MountDeps) AuthConfig {
 	}
 	cfg := AuthConfig{
 		Enabled:        authEnabled(),
-		JWKSURL:        getenv("JWKS_URL", "https://"+deps.Domain+"/v1/iam/.well-known/jwks"),
+		JWKSURL:        token.KeysURL("JWKS_URL", "https://"+deps.Domain+"/v1/iam/.well-known/jwks"),
 		Issuer:         getenv("JWT_ISSUER", "https://hanzo.id"),
 		Audiences:      audiences,
 		BillingURL:     getenv("AUTH_BILLING_URL", "http://commerce.hanzo.svc.cluster.local:8001"),
