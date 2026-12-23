@@ -1124,3 +1124,5 @@ zap-proto.io/mcp v1.0.7 h1:8mCol+P2DfzLzdrIm6YL7mdJzVkVUIPIZbC2mIlBJkA=
 zap-proto.io/mcp v1.0.7/go.mod h1:SphJlgqLTqiiOx0uuA3uY5qti95XSBN8Jf13/L6lR7I=
 zap-proto.io/zip v1.37.51 h1:xo1SHJJ4EyWZQL7N2xaeYo7YdT5qMlKGCekeVE4T20E=
 zap-proto.io/zip v1.37.51/go.mod h1:OO3chAfgtqws1i/9OlaKKz205oN39afp6Y0FBXcsYqo=
+hanzo.ai/ttl v0.1.0 h1:rNprwREM594azyXG5t+Bn31kOq0YoknRcrge4Jy9cns=
+hanzo.ai/ttl v0.1.0/go.mod h1:AnEwv6KeFI0XSzuqMLkOrl47t5tr5dYE033qMA86Ugk=
