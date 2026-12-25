@@ -232,6 +232,14 @@ func newPassthroughProxy(target *url.URL) *httputil.ReverseProxy {
 	p.Director = func(req *http.Request) {
 		origHost := req.Host
 		original(req)
+		// The streaming endpoints send small, independently flushed frames. Stop
+		// Go's default Transport and browser negotiation from inserting a gzip
+		// reader or writer between Cloud and the consumer. The WebSocket upgrade
+		// negotiates its own extensions and must pass through unchanged.
+		if (req.Method == http.MethodPost && req.URL.Path == "/v1/zap") ||
+			(req.Method == http.MethodGet && req.URL.Path == "/v1/sse") {
+			req.Header.Set("Accept-Encoding", "identity")
+		}
 		if origHost != "" {
 			req.Host = origHost
 			req.Header.Set("X-Forwarded-Host", origHost)
