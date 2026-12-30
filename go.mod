@@ -67,7 +67,6 @@ require (
 	lux.network/log v1.6.5
 	lux.network/metric v1.11.5
 	lux.network/zap v1.2.14
-	zap-proto.io/http v0.3.14
 	zap-proto.io/zip v1.37.51
 )
 
@@ -266,6 +265,7 @@ require (
 	lux.network/mdns v0.2.2 // indirect
 	zap-proto.io/fiber/v3 v3.4.2 // indirect
 	zap-proto.io/go v1.9.7 // indirect
+	zap-proto.io/http v0.3.14 // indirect
 	zap-proto.io/mcp v1.0.7 // indirect
 )
 
