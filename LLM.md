@@ -45,8 +45,8 @@ make validate   # ./gateway check on configs/example and configs/lux
 
 ## Security & Protocol Invariants
 
-- **TLS / PQ**: `zap_listener.go`, `internal/lura/transport/http/server/server.go`, and `internal/plugin/jose/jwk.go` default to `tls.VersionTLS13` with `tls.X25519MLKEM768` preferred over `tls.X25519`.
-- **ZAP listen topology** (`zaplisten_test.go`): TLS terminator binds public `:9999` (`zapPublicPort`); plaintext ZAP server binds loopback only (`127.0.0.1:9998`, `GATEWAY_ZAP_LISTEN`). Self-dial and non-loopback internal targets are refused at startup.
+- **TLS / PQ**: `zap_listener.go`, `internal/lura/transport/http/server/server.go`, and `internal/plugin/jose/jwk.go` enforce strict PQ TLS 1.3 (`MinVersion == MaxVersion == tls.VersionTLS13`, `tls.MLKEM1024` / `tls.X25519MLKEM768`, no classical `X25519` fallback).
+- **ZAP listen topology** (`zaplisten_test.go`, `zaphttp_listener.go`): PQ TLS terminator binds public `:9999` (`zapPublicPort`); Pure Native Binary ZAP (`0x82`/`0x83`, `lux.network/zap`) server binds loopback only (`127.0.0.1:9998`, `GATEWAY_ZAP_LISTEN`). Self-dial and non-loopback internal targets are refused at startup.
 - **Paths are `/v1/`, never `/api/`**: `apiprefix_test.go` enforces zero first-party `/api/` string literals across all Go files and `hanzo.team` routes.
 - **KMS routes loader (`router_kms.go`)**: uses `/v1/kms/auth/login` + `/v1/kms/secrets/{path}?env=` when `GATEWAY_ROUTES_KMS_PATH` and `GATEWAY_KMS_ENDPOINT` + credentials are set; falls back to `GATEWAY_ROUTES_FILE` / `./routes.yaml`.
 - **Dockerfiles**: use BuildKit secret `id=GIT_AUTH_TOKEN` (not `gh_token`) and `GOEXPERIMENT=jsonv2`. Container images carry no route table; mount `/etc/gateway/gateway.json`.

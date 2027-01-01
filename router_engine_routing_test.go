@@ -24,29 +24,48 @@
 package gateway
 
 import (
+	"bufio"
+	"bytes"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 )
 
-// newAPIEdge builds a minimal gin engine wired exactly like the
-// production HTTP edge for the cloud passthrough concern: the CORS
-// preflight middleware, then hostProxyMiddleware. Auth is intentionally
-// left out so the test isolates the ROUTING decision (the auth gate is
-// covered by auth_middleware_test.go). The cloud target is pointed
-// at a local httptest backend via GATEWAY_CLOUD_API_URL. The engine is
-// served from a real httptest.Server (not httptest.NewRecorder) because
-// httputil.ReverseProxy requires a CloseNotifier-capable ResponseWriter.
+func init() {
+	// Register the legacy gin edge (with ProductionHeadersMiddleware from
+	// rebrand.go) so TestHostProxy_RealtimeWebSocket_FullDuplex exercises BOTH
+	// the native zip edge and the shipping legacy edge under `-tags legacy`.
+	extraRealtimeEdges = append(extraRealtimeEdges, realtimeEdgeBuilder{
+		name: "legacy_gin_edge",
+		start: func(t *testing.T, backendURL string) string {
+			srv := newAPIEdge(t, backendURL)
+			u, err := url.Parse(srv.URL)
+			if err != nil {
+				t.Fatalf("parse edge URL: %v", err)
+			}
+			return u.Host
+		},
+	})
+}
+
+// newAPIEdge builds a minimal gin engine wired like the production HTTP edge
+// for the cloud passthrough concern: ProductionHeadersMiddleware (rebrand.go),
+// corsPreflightMiddleware, then hostProxyMiddleware. Auth is intentionally
+// left out so the test isolates the ROUTING + WebSocket/streaming proxy
+// behavior (the auth gate is covered by auth_middleware_test.go).
 func newAPIEdge(t *testing.T, backend string) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	t.Setenv("GATEWAY_CLOUD_API_URL", backend)
 
 	e := gin.New()
+	e.Use(ProductionHeadersMiddleware())
 	e.Use(corsPreflightMiddleware())
 	e.Use(hostProxyMiddleware())
 	// Sentinel: if hostProxyMiddleware does NOT abort (i.e. the request
@@ -62,12 +81,23 @@ func newAPIEdge(t *testing.T, backend string) *httptest.Server {
 }
 
 // TestHostProxy_APIEndpoints_RouteToCloudAPI is the core regression guard.
-// Every apiHanzoAIEndpoints prefix on api.hanzo.ai must reach cloud
-// (HTTP 200 from the stub), never the NoRoute 404 sentinel.
+// Every apiHanzoAIEndpoints prefix on api.hanzo.ai (including /v1/realtime,
+// /v1/voice, /v1/audio/*, /v1/chat/prefill, and /v1/vision/sessions) must reach
+// cloud unchanged with query strings and OpenAI-Beta preserved, never the
+// NoRoute 404 sentinel.
 func TestHostProxy_APIEndpoints_RouteToCloudAPI(t *testing.T) {
-	var gotPaths []string
+	type seenReq struct {
+		path       string
+		rawQuery   string
+		openaiBeta string
+	}
+	var gotReqs []seenReq
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPaths = append(gotPaths, r.URL.Path)
+		gotReqs = append(gotReqs, seenReq{
+			path:       r.URL.Path,
+			rawQuery:   r.URL.RawQuery,
+			openaiBeta: r.Header.Get("OpenAI-Beta"),
+		})
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -75,56 +105,201 @@ func TestHostProxy_APIEndpoints_RouteToCloudAPI(t *testing.T) {
 
 	edge := newAPIEdge(t, backend.URL)
 
-	// One representative path per declared prefix, plus the canonical
-	// completions route that cowork.hanzo.ai actually calls.
-	paths := []string{
-		"/v1/chat/completions",
-		"/v1/completions",
-		"/v1/messages",
-		"/v1/models",
-		"/v1/embeddings",
-		"/v1/images/generations",
-		"/v1/audio/speech",
-		"/v1/zap",
-		"/zap",
+	cases := []struct {
+		method string
+		path   string
+		query  string
+		beta   string
+	}{
+		{http.MethodPost, "/v1/chat/completions", "", ""},
+		{http.MethodPost, "/v1/chat/prefill", "model=zen7", ""},
+		{http.MethodGet, "/v1/chat/prefill/prefill_42", "", ""},
+		{http.MethodPost, "/v1/completions", "", ""},
+		{http.MethodPost, "/v1/messages", "", ""},
+		{http.MethodGet, "/v1/models", "", ""},
+		{http.MethodPost, "/v1/embeddings", "", ""},
+		{http.MethodPost, "/v1/images/generations", "", ""},
+		{http.MethodGet, "/v1/realtime", "model=zen7&voice=lux_default", "realtime=v1"},
+		{http.MethodGet, "/v1/voice", "model=zen7&voice=lux_default", "realtime=v1"},
+		{http.MethodPost, "/v1/audio/speech", "", ""},
+		{http.MethodPost, "/v1/audio/transcriptions", "language=en", ""},
+		{http.MethodGet, "/v1/audio/catalog", "", ""},
+		{http.MethodGet, "/v1/audio/voices", "", ""},
+		{http.MethodPost, "/v1/audio/voices/clone", "", ""},
+		{http.MethodDelete, "/v1/audio/voices/voice_123", "", ""},
+		{http.MethodPost, "/v1/vision/sessions", "fps=2", ""},
+		{http.MethodDelete, "/v1/vision/sessions/vis_99", "", ""},
+		{http.MethodPost, "/v1/zap", "", ""},
+		{http.MethodPost, "/zap", "", ""},
 	}
 
-	for _, p := range paths {
-		t.Run(p, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodPost, edge.URL+p, strings.NewReader(`{}`))
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			target := edge.URL + tc.path
+			if tc.query != "" {
+				target += "?" + tc.query
+			}
+			var body io.Reader
+			if tc.method == http.MethodPost {
+				body = strings.NewReader(`{}`)
+			}
+			req, err := http.NewRequest(tc.method, target, body)
 			if err != nil {
 				t.Fatalf("build request: %v", err)
 			}
 			req.Host = "api.hanzo.ai"
+			if tc.beta != "" {
+				req.Header.Set("OpenAI-Beta", tc.beta)
+			}
 			resp, err := edge.Client().Do(req)
 			if err != nil {
-				t.Fatalf("%s: request failed: %v", p, err)
+				t.Fatalf("%s: request failed: %v", tc.path, err)
 			}
-			body := readAll(t, resp)
+			respBody := readAll(t, resp)
 
 			if resp.StatusCode == http.StatusNotFound {
-				t.Fatalf("%s returned 404 (unrouted) — must proxy to cloud; body=%q", p, body)
+				t.Fatalf("%s returned 404 (unrouted) — must proxy to cloud; body=%q", tc.path, respBody)
 			}
 			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("%s: got status %d, want 200 from cloud stub; body=%q", p, resp.StatusCode, body)
+				t.Fatalf("%s: got status %d, want 200 from cloud stub; body=%q", tc.path, resp.StatusCode, respBody)
 			}
-			if !strings.Contains(body, `"ok":true`) {
-				t.Fatalf("%s: response %q did not come from cloud stub", p, body)
+			if !strings.Contains(respBody, `"ok":true`) {
+				t.Fatalf("%s: response %q did not come from cloud stub", tc.path, respBody)
 			}
 		})
 	}
 
-	// The passthrough proxy must forward the path unchanged (cloud
-	// speaks /v1/* natively — no /api/ prefix, no rewrite).
-	for i, want := range paths {
-		if i >= len(gotPaths) {
-			t.Fatalf("backend received only %d requests, want %d", len(gotPaths), len(paths))
+	// The passthrough proxy must forward path, query string, and OpenAI-Beta unchanged.
+	for i, want := range cases {
+		if i >= len(gotReqs) {
+			t.Fatalf("backend received only %d requests, want %d", len(gotReqs), len(cases))
 		}
-		if gotPaths[i] != want {
-			t.Fatalf("backend saw path %q, want %q (passthrough must not rewrite)", gotPaths[i], want)
+		if gotReqs[i].path != want.path || gotReqs[i].rawQuery != want.query || gotReqs[i].openaiBeta != want.beta {
+			t.Fatalf("backend[%d] saw %+v, want path=%q query=%q beta=%q",
+				i, gotReqs[i], want.path, want.query, want.beta)
 		}
 	}
 }
+
+// TestHostProxy_Legacy_AudioSpeechStreaming_ImmediateFlush proves POST
+// /v1/audio/speech (audio/pcm and fixed-length audio/wav) flushes chunks
+// immediately through ProductionHeadersMiddleware + hostProxyMiddleware
+// without buffering or corrupting raw binary audio streams.
+func TestHostProxy_Legacy_AudioSpeechStreaming_ImmediateFlush(t *testing.T) {
+	runAudioSpeechImmediateFlushTest(t, "legacy_gin_edge", func(t *testing.T, backendURL string) string {
+		srv := newAPIEdge(t, backendURL)
+		u, err := url.Parse(srv.URL)
+		if err != nil {
+			t.Fatalf("parse edge URL: %v", err)
+		}
+		return u.Host
+	}, true)
+}
+
+// TestRebrand_ProdWriter_HijackerFlusherAnd101 verifies prodWriter in
+// rebrand.go cleanly implements http.Hijacker, http.Flusher, and Unwrap() for
+// http.ResponseController, leaves 101 Switching Protocols and hijacked
+// connections unstamped, and passes raw binary audio bytes through unbuffered.
+func TestRebrand_ProdWriter_HijackerFlusherAnd101(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("101_switching_protocols_unstamped", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "http://api.hanzo.ai/v1/realtime", nil)
+		c.Request.Host = "api.hanzo.ai"
+
+		pw := &prodWriter{ResponseWriter: c.Writer, host: c.Request.Host}
+		pw.WriteHeader(http.StatusSwitchingProtocols)
+
+		if got := w.Header().Get("X-Content-Type-Options"); got != "" {
+			t.Fatalf("101 response was stamped with X-Content-Type-Options=%q", got)
+		}
+		if got := w.Header().Get("Strict-Transport-Security"); got != "" {
+			t.Fatalf("101 response was stamped with HSTS=%q", got)
+		}
+		if got := w.Header().Get("Server"); got != "" {
+			t.Fatalf("101 response was stamped with Server=%q", got)
+		}
+	})
+
+	t.Run("hijack_and_unwrap_via_response_controller", func(t *testing.T) {
+		srvConn, cliConn := net.Pipe()
+		defer srvConn.Close()
+		defer cliConn.Close()
+
+		stub := &hijackableGinWriter{
+			ResponseRecorder: httptest.NewRecorder(),
+			conn:             srvConn,
+			brw:              bufio.NewReadWriter(bufio.NewReader(srvConn), bufio.NewWriter(srvConn)),
+		}
+		pw := &prodWriter{ResponseWriter: stub, host: "api.hanzo.ai"}
+
+		if pw.Unwrap() != stub {
+			t.Fatal("prodWriter.Unwrap did not return wrapped writer")
+		}
+		rc := http.NewResponseController(pw)
+		conn, brw, err := rc.Hijack()
+		if err != nil {
+			t.Fatalf("ResponseController.Hijack failed: %v", err)
+		}
+		if conn != srvConn || brw == nil {
+			t.Fatal("Hijack returned unexpected conn/brw")
+		}
+		if !pw.hijacked {
+			t.Fatal("prodWriter did not mark hijacked=true")
+		}
+		// Any subsequent Flush/WriteHeader after hijack must not stamp posture.
+		pw.Flush()
+		if got := stub.Header().Get("Server"); got != "" {
+			t.Fatalf("hijacked prodWriter stamped Server=%q on Flush", got)
+		}
+	})
+
+	t.Run("binary_audio_write_unmodified", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "http://api.hanzo.ai/v1/audio/speech", nil)
+		c.Request.Host = "api.hanzo.ai"
+
+		pw := &prodWriter{ResponseWriter: c.Writer, host: c.Request.Host}
+		pw.Header().Set("Content-Type", "audio/pcm")
+		pcm := []byte{0x00, 0xff, 0x80, 0x7f, 0x01, 0x02, 0xde, 0xad}
+		if _, err := pw.Write(pcm); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		pw.Flush()
+
+		if !bytes.Equal(rec.Body.Bytes(), pcm) {
+			t.Fatalf("binary PCM body altered: got %x want %x", rec.Body.Bytes(), pcm)
+		}
+		if !rec.Flushed {
+			t.Fatal("prodWriter.Flush did not flush underlying writer")
+		}
+		if got := rec.Header().Get("Server"); got != "hanzo" {
+			t.Fatalf("Server = %q want hanzo", got)
+		}
+	})
+}
+
+type hijackableGinWriter struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
+	brw  *bufio.ReadWriter
+}
+
+func (h *hijackableGinWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return h.conn, h.brw, nil
+}
+func (h *hijackableGinWriter) CloseNotify() <-chan bool { return make(chan bool) }
+func (h *hijackableGinWriter) Status() int              { return h.Code }
+func (h *hijackableGinWriter) Size() int                { return h.Body.Len() }
+func (h *hijackableGinWriter) WriteString(s string) (int, error) {
+	return h.ResponseRecorder.WriteString(s)
+}
+func (h *hijackableGinWriter) Written() bool        { return h.Flushed || h.Body.Len() > 0 }
+func (h *hijackableGinWriter) WriteHeaderNow()      {}
+func (h *hijackableGinWriter) Pusher() http.Pusher  { return nil }
 
 // TestHostProxy_NonAPIHost_NotProxiedToCloudAPI ensures the cloud
 // passthrough is scoped to api.hanzo.ai only — a /v1/* path on some

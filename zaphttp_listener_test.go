@@ -4,6 +4,7 @@
 package gateway
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"net"
@@ -12,15 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/valyala/fasthttp"
-	zaphttp "zap-proto.io/http"
-
 	"github.com/hanzoai/gateway/v2/internal/lura/logging"
 )
 
-// freePort grabs an ephemeral port and returns it as a ":NNNN" string.
-// Closing the listener before returning leaves a small race window;
-// acceptable for tests on local loopback.
+// freePort grabs an ephemeral port and returns it as a "127.0.0.1:NNNN" string.
 func freePort(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -32,8 +28,7 @@ func freePort(t *testing.T) string {
 	return fmt.Sprintf("127.0.0.1:%d", addr.Port)
 }
 
-// waitForTCP blocks until a TCP dial to addr succeeds or the deadline
-// passes. Used to defeat the listener-startup race in goroutine boot.
+// waitForTCP blocks until a TCP dial to addr succeeds or the deadline passes.
 func waitForTCP(t *testing.T, addr string, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -48,16 +43,7 @@ func waitForTCP(t *testing.T, addr string, timeout time.Duration) {
 	t.Fatalf("waitForTCP: %s not reachable within %s", addr, timeout)
 }
 
-// TestZapHTTPListenAddr verifies the env-knob parsing contract. This is
-// the single source of truth for how operators turn the listener on/off.
-//
-// An explicit address must be LOOPBACK, and anything else DISABLES the listener
-// rather than being honored — this server speaks plaintext ZAP, so a routable
-// bind is cleartext on the wire. Failing closed loses ZAP, which is recoverable;
-// failing open publishes bearer tokens, which is not. The two rows that used to
-// assert ":12345" and "127.0.0.1:9999" round-trip are the old contract: the
-// first is a wildcard bind (every interface) and the second is the PUBLIC port,
-// which belongs to the TLS terminator alone.
+// TestZapHTTPListenAddr verifies the env-knob parsing contract.
 func TestZapHTTPListenAddr(t *testing.T) {
 	t.Setenv(envZapHTTPListen, "")
 	tests := []struct {
@@ -95,18 +81,13 @@ func TestZapHTTPListenAddr(t *testing.T) {
 	}
 }
 
-// TestZapHTTPListener_ServesSameHandler boots the ZAP-HTTP listener
-// against a fake handler, fires a request through the zap-proto/http
-// client, and verifies the body matches what the same handler would
-// produce on plain HTTP. This is the load-bearing contract: a request
-// that arrives over ZAP-HTTP MUST reach the same handler with the same
-// shape as a request that arrives over HTTP.
+// TestZapHTTPListener_ServesSameHandler boots the native binary ZAP listener
+// against a fake handler, fires a native 0x82 OpRequest frame, and verifies the
+// 0x83 OpResponse body and headers match what the handler produces on HTTP.
 func TestZapHTTPListener_ServesSameHandler(t *testing.T) {
 	resetZapHTTPListenerForTest()
 	defer resetZapHTTPListenerForTest()
 
-	// Handler echoes method + path + Authorization header + body. This
-	// mirrors what the gateway middleware chain ultimately sees.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("X-Echo-Method", r.Method)
@@ -121,39 +102,36 @@ func TestZapHTTPListener_ServesSameHandler(t *testing.T) {
 	startZapHTTPListenerOnce(logging.NoOp, handler)
 	waitForTCP(t, addr, 2*time.Second)
 
-	// zap-proto/http exposes a fasthttp-style client: Transport.Do fills a
-	// fasthttp.Response from a fasthttp.Request, framed over ZAP-HTTP. This
-	// is the on-the-wire equivalent of the plain-HTTP request the handler
-	// would otherwise receive.
-	tr := zaphttp.Dial("tcp", addr)
-	defer tr.CloseIdleConnections()
-
-	req := fasthttp.AcquireRequest()
-	defer fasthttp.ReleaseRequest(req)
-	resp := fasthttp.AcquireResponse()
-	defer fasthttp.ReleaseResponse(resp)
-
-	req.Header.SetMethod(fasthttp.MethodPost)
-	req.SetRequestURI("/v1/iam/whoami")
-	req.Header.Set("Authorization", "Bearer eyJhbGciOi...")
-	req.SetBodyString(`{"hello":"world"}`)
-
-	if err := tr.Do(req, resp); err != nil {
-		t.Fatalf("Do: %v", err)
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
 	}
+	defer conn.Close()
 
-	if resp.StatusCode() != fasthttp.StatusOK {
-		t.Fatalf("status=%d want 200", resp.StatusCode())
+	hdr := http.Header{"Authorization": []string{"Bearer eyJhbGciOi..."}}
+	reqFrame := encodeNativeZAPOpRequest(http.MethodPost, "/v1/iam/whoami", hdr, []byte(`{"hello":"world"}`))
+	if err := writeNativeZAPFrame(conn, reqFrame); err != nil {
+		t.Fatalf("writeNativeZAPFrame: %v", err)
 	}
-	got := resp.Body()
+	respFrame, err := readNativeZAPFrame(bufio.NewReader(conn))
+	if err != nil {
+		t.Fatalf("readNativeZAPFrame: %v", err)
+	}
+	status, respHeader, got, err := decodeNativeZAPOpResponse(respFrame)
+	if err != nil {
+		t.Fatalf("decodeNativeZAPOpResponse: %v", err)
+	}
+	if status != http.StatusOK {
+		t.Fatalf("status=%d want 200", status)
+	}
 	want := `method=POST path=/v1/iam/whoami auth=Bearer eyJhbGciOi... body={"hello":"world"}`
 	if string(got) != want {
 		t.Errorf("body=%q\nwant=%q", string(got), want)
 	}
-	if m := string(resp.Header.Peek("X-Echo-Method")); m != http.MethodPost {
+	if m := respHeader.Get("X-Echo-Method"); m != http.MethodPost {
 		t.Errorf("X-Echo-Method=%q want POST", m)
 	}
-	if p := string(resp.Header.Peek("X-Echo-Path")); p != "/v1/iam/whoami" {
+	if p := respHeader.Get("X-Echo-Path"); p != "/v1/iam/whoami" {
 		t.Errorf("X-Echo-Path=%q want /v1/iam/whoami", p)
 	}
 }

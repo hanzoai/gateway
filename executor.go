@@ -200,7 +200,7 @@ func (e *ExecutorBuilder) NewCmdExecutor(ctx context.Context) cmd.Executor {
 		// Start the inbound ZAP listener (TLS 1.3+PQ) for external clients.
 		InitZapListenerFromEnv()
 		defer StopZapListener()
-		// The ZAP-HTTP listener is booted lazily by the RunServer chain
+		// The native ZAP listener is booted lazily by the RunServer chain
 		// (DefaultRunServerFactory.NewRunServer) once the fully-wrapped
 		// handler is available. Just ensure we shut it down on exit.
 		defer stopZapHTTPListener()
@@ -302,9 +302,9 @@ func (*DefaultRunServerFactory) NewRunServer(l logging.Logger, next router.RunSe
 		l,
 		server.RunServer(next),
 	))
-	// Boot the ZAP-HTTP listener once per process with the same fully
-	// composed handler that the HTTP listener serves. Additive: HTTP
-	// keeps serving regardless of ZAP-HTTP state.
+	// Boot the Pure Native Binary ZAP (0x82/0x83) listener once per process
+	// with the same fully composed handler that the HTTP listener serves.
+	// Additive: HTTP keeps serving regardless of ZAP listener state.
 	return func(ctx context.Context, cfg config.ServiceConfig, handler http.Handler) error {
 		startZapHTTPListenerOnce(l, handler)
 		return httpRun(ctx, cfg, handler)
