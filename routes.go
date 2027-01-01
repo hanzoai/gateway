@@ -1,33 +1,29 @@
 // Copyright © 2026 Hanzo AI. MIT License.
 
 // routes.go is the gateway's host/path reverse-proxy routing TABLE — stdlib +
-// yaml, with ZERO dependency on the upstream Lura SDK and, now, on any HTTP
-// framework. It parses the config, compiles one httputil.ReverseProxy per
-// prefix, and holds them behind a hot-reloadable lock. Nothing here answers a
-// request.
+// yaml, with ZERO dependency on the upstream Lura SDK or any HTTP framework. It
+// parses the config, compiles one httputil.ReverseProxy per prefix (with
+// FlushInterval = -1 for immediate audio/SSE streaming and native 101 WebSocket
+// upgrade pass-through), and holds them behind a hot-reloadable lock.
 //
-// The table's reader is [hostProxyMiddleware] in legacy_transports.go, the
-// standalone edge's transport. It stays gin-side deliberately, and this is the
-// one gate in this repo that does NOT have a zip twin:
+// Both HTTP edges read this single table through [routeTable.resolve]:
+//   - [zipHostProxy] in zip_proxy.go: native fasthttp/zip transport supporting
+//     full-duplex WebSocket 101 hijacking and immediate unbuffered streaming.
+//   - [hostProxyMiddleware] in legacy_transports.go: gin/net/http transport for
+//     the standalone legacy edge binary.
 //
-//   - a compiled httputil.ReverseProxy is net/http, and reaching it from a zip
-//     handler means the net/http↔fasthttp adaptor, which cannot hijack a
-//     connection. WebSocket upgrade and streamed responses — which this proxy
-//     serves today — would silently stop working. Carrying it means a NATIVE
-//     fasthttp proxy, which is its own reviewable change.
-//   - the api-host passthrough below rests on a premise that is FALSE
-//     co-resident: it forwards a whole host to the cloud service because cloud
-//     is another process. Inside the unified binary that address is the binary
-//     itself, and the same rule proxies the process to itself. In cloud-mode the
-//     routing source of truth is cloud's own mount table — stated below, in
-//     capitals, and true.
+// Note: [Mount] in mount.go (co-resident unified cloud binary) deliberately
+// omits host proxying because inside the unified binary cloud is in-process and
+// owns its own mount table; forwarding api.hanzo.ai to cloudAPIURL() there
+// would proxy the process to itself.
 //
-// The CORS policy that used to live here moved to cors.go, which is what it is;
-// this file is the routing table and nothing else.
+// The CORS policy that used to live here moved to cors.go; this file is the
+// routing table and proxy construction policy.
 package gateway
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -60,10 +56,30 @@ type pathBackend struct {
 	target *url.URL
 }
 
-// compiledRoute is a pre-built proxy for a path prefix.
+// compiledRoute is a pre-built proxy entry for a path prefix. Keeping target
+// and rewrite alongside proxy lets both the net/http (gin) edge and the native
+// fasthttp (zip) edge share one compiled routing table.
 type compiledRoute struct {
-	prefix string
-	proxy  *httputil.ReverseProxy
+	prefix  string
+	target  *url.URL
+	rewrite string
+	proxy   *httputil.ReverseProxy
+}
+
+type compiledSubProxy struct {
+	pattern string
+	target  *url.URL
+	proxy   *httputil.ReverseProxy
+}
+
+// routeMatch is the framework-free result of resolving a (host, path) pair
+// against the routing table.
+type routeMatch struct {
+	redirect string
+	target   *url.URL
+	prefix   string
+	rewrite  string
+	proxy    *httputil.ReverseProxy
 }
 
 // routeTable holds the compiled routing state. Thread-safe for hot-reload.
@@ -71,13 +87,72 @@ type routeTable struct {
 	mu          sync.RWMutex
 	exactRoutes map[string][]compiledRoute
 	redirects   map[string]string
-	subProxies  []struct {
-		pattern string
-		proxy   *httputil.ReverseProxy
-	}
+	subProxies  []compiledSubProxy
 }
 
 var routes = &routeTable{}
+
+// resolve looks up (host, path) against the routing table using one shared
+// precedence order across both the zip and legacy edges:
+//  1. 301 host redirects
+//  2. unified cloud API hosts (api.hanzo.ai, api.cloud.hanzo.ai) -> cloudTarget unchanged
+//  3. exact host prefix match (longest prefix first)
+//  4. subdomain pattern match
+//  5. platform fallback hosts (hanzo.ai, hanzo.app, *.hanzo.app) -> cloudTarget unchanged
+func (rt *routeTable) resolve(host, path string, cloudTarget *url.URL, cloudProxy *httputil.ReverseProxy) (routeMatch, bool) {
+	h := normalizeRouteHost(host)
+
+	rt.mu.RLock()
+	redirects := rt.redirects
+	exactRoutes := rt.exactRoutes
+	subProxies := rt.subProxies
+	rt.mu.RUnlock()
+
+	if target, ok := redirects[h]; ok {
+		return routeMatch{redirect: target + path}, true
+	}
+
+	if apiCloudHosts[h] {
+		return routeMatch{target: cloudTarget, proxy: cloudProxy}, true
+	}
+
+	if compiled, ok := exactRoutes[h]; ok {
+		for _, r := range compiled {
+			if strings.HasPrefix(path, r.prefix) {
+				return routeMatch{
+					target:  r.target,
+					prefix:  r.prefix,
+					rewrite: r.rewrite,
+					proxy:   r.proxy,
+				}, true
+			}
+		}
+	}
+
+	for _, sp := range subProxies {
+		if strings.Contains(h, sp.pattern) {
+			return routeMatch{target: sp.target, proxy: sp.proxy}, true
+		}
+	}
+
+	if isCloudFallbackHost(h) {
+		return routeMatch{target: cloudTarget, proxy: cloudProxy}, true
+	}
+
+	return routeMatch{}, false
+}
+
+// normalizeRouteHost strips any port, lowercases, and trims a trailing FQDN
+// root dot so host lookups behave identically across net/http and fasthttp.
+func normalizeRouteHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(hostOnly(host))), ".")
+}
+
+// isAPICloudHost reports whether host is a unified cloud API host whose full
+// surface (including apiHanzoAIEndpoints) proxies unchanged to cloudAPIURL().
+func isAPICloudHost(host string) bool {
+	return apiCloudHosts[normalizeRouteHost(host)]
+}
 
 // LoadRoutes loads routing config from YAML. Called at startup and on hot-reload.
 func LoadRoutes(cfg *RoutesConfig) error {
@@ -103,33 +178,37 @@ func LoadRoutes(cfg *RoutesConfig) error {
 			} else {
 				p = newProxy(u)
 			}
-			compiled = append(compiled, compiledRoute{prefix: e.Prefix, proxy: p})
+			compiled = append(compiled, compiledRoute{
+				prefix:  e.Prefix,
+				target:  u,
+				rewrite: e.Rewrite,
+				proxy:   p,
+			})
 		}
-		exact[host] = compiled
+		exact[normalizeRouteHost(host)] = compiled
 	}
 
-	type subProxy struct {
-		pattern string
-		proxy   *httputil.ReverseProxy
-	}
-	var subs []struct {
-		pattern string
-		proxy   *httputil.ReverseProxy
-	}
+	subs := make([]compiledSubProxy, 0, len(cfg.Subdomains))
 	for pattern, target := range cfg.Subdomains {
 		u, err := url.Parse(target)
 		if err != nil {
 			return fmt.Errorf("bad subdomain backend %q for %s: %w", target, pattern, err)
 		}
-		subs = append(subs, struct {
-			pattern string
-			proxy   *httputil.ReverseProxy
-		}{pattern: pattern, proxy: newProxy(u)})
+		subs = append(subs, compiledSubProxy{
+			pattern: strings.ToLower(pattern),
+			target:  u,
+			proxy:   newProxy(u),
+		})
+	}
+
+	redirects := make(map[string]string, len(cfg.Redirects))
+	for h, target := range cfg.Redirects {
+		redirects[normalizeRouteHost(h)] = target
 	}
 
 	routes.mu.Lock()
 	routes.exactRoutes = exact
-	routes.redirects = cfg.Redirects
+	routes.redirects = redirects
 	routes.subProxies = subs
 	routes.mu.Unlock()
 
@@ -183,8 +262,10 @@ func loadRoutesFromEnv() error {
 	return LoadRoutesFromFile(filePath)
 }
 
-// newProxy creates an httputil.ReverseProxy that preserves the original
-// Host header and strips backend CORS headers (gateway handles CORS).
+// newProxy creates an httputil.ReverseProxy that preserves the request path
+// and query string, strips backend CORS headers (gateway handles CORS), and
+// flushes streamed chunks immediately (FlushInterval = -1) so SSE and raw
+// binary audio streams (audio/pcm, audio/wav) never stall behind proxy buffers.
 func newProxy(target *url.URL) *httputil.ReverseProxy {
 	p := httputil.NewSingleHostReverseProxy(target)
 	original := p.Director
@@ -192,13 +273,16 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 		original(req)
 		req.Host = req.URL.Host
 	}
+	p.FlushInterval = -1
 	p.ModifyResponse = stripBackendCORS
 	return p
 }
 
 // stripBackendCORS removes credentialed and origin-reflected CORS headers from
 // backend responses so the gateway middleware remains the single source of
-// credentialed CORS policy.
+// credentialed CORS policy. It touches only Access-Control-* headers, leaving
+// 101 Switching Protocols upgrade headers (Upgrade, Connection,
+// Sec-WebSocket-*) and response bodies completely untouched.
 //
 // Exception: non-credentialed wildcard `Access-Control-Allow-Origin: *` (such
 // as public anonymous catalog endpoints /v1/models, /v1/pricing, /v1/iam/stats)
@@ -222,10 +306,10 @@ func stripBackendCORS(resp *http.Response) error {
 }
 
 // newPassthroughProxy creates an httputil.ReverseProxy that forwards the
-// request path unchanged to the target while preserving the inbound Host
-// header and setting X-Forwarded-Host cleanly so downstream cloud produces
-// byte-identical ETags, error payloads, and host-based tenant routing
-// (CLOUD_STOREFRONT_HOSTS).
+// request path, raw query string, upgrade headers (Upgrade, Connection,
+// Sec-WebSocket-*, OpenAI-Beta), and streamed bodies unchanged to the target
+// while preserving the inbound Host header, setting X-Forwarded-Host cleanly,
+// and flushing chunks immediately (FlushInterval = -1).
 func newPassthroughProxy(target *url.URL) *httputil.ReverseProxy {
 	p := httputil.NewSingleHostReverseProxy(target)
 	original := p.Director
@@ -245,11 +329,13 @@ func newPassthroughProxy(target *url.URL) *httputil.ReverseProxy {
 			req.Header.Set("X-Forwarded-Host", origHost)
 		}
 	}
+	p.FlushInterval = -1
 	p.ModifyResponse = stripBackendCORS
 	return p
 }
 
-// newRewriteProxy creates an httputil.ReverseProxy that rewrites path prefixes.
+// newRewriteProxy creates an httputil.ReverseProxy that rewrites path prefixes
+// and flushes streamed responses immediately (FlushInterval = -1).
 func newRewriteProxy(target *url.URL, oldPrefix, newPrefix string) *httputil.ReverseProxy {
 	p := httputil.NewSingleHostReverseProxy(target)
 	original := p.Director
@@ -260,8 +346,52 @@ func newRewriteProxy(target *url.URL, oldPrefix, newPrefix string) *httputil.Rev
 		original(req)
 		req.Host = req.URL.Host
 	}
+	p.FlushInterval = -1
 	p.ModifyResponse = stripBackendCORS
 	return p
+}
+
+// isStreamingContentType reports whether ct is a streaming media type (SSE,
+// raw PCM/WAV audio, NDJSON, or binary octet stream) whose chunks must be
+// flushed to the client immediately without waiting for EOF.
+func isStreamingContentType(ct string) bool {
+	if ct == "" {
+		return false
+	}
+	base, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		base = strings.ToLower(strings.TrimSpace(ct))
+	}
+	if strings.HasPrefix(base, "audio/") {
+		return true
+	}
+	switch base {
+	case "text/event-stream", "application/octet-stream", "application/x-ndjson":
+		return true
+	default:
+		return false
+	}
+}
+
+// apiHanzoAIEndpoints is the canonical set of AI, realtime WebSocket, voice,
+// audio, chat prefill, vision session, and ZAP prefixes served on api.hanzo.ai
+// via the unified cloud passthrough. apiCloudHosts forwards the full host
+// surface unchanged to cloudAPIURL(), and both the native zip edge and the
+// legacy gin edge share this route table.
+var apiHanzoAIEndpoints = []string{
+	"/v1/chat/completions",
+	"/v1/chat/prefill",
+	"/v1/completions",
+	"/v1/messages",
+	"/v1/models",
+	"/v1/embeddings",
+	"/v1/images/generations",
+	"/v1/audio/",
+	"/v1/realtime",
+	"/v1/voice",
+	"/v1/vision/sessions",
+	"/v1/zap",
+	"/zap",
 }
 
 // defaultCloudAPIURL is the in-cluster cloud (HIP-0106 cloud binary)

@@ -494,3 +494,8 @@ func (z *zapStatusRecorder) Write(b []byte) (int, error) {
 	}
 	return z.ResponseWriter.Write(b)
 }
+
+// Unwrap exposes the underlying ResponseWriter to http.NewResponseController.
+func (z *zapStatusRecorder) Unwrap() http.ResponseWriter {
+	return z.ResponseWriter
+}

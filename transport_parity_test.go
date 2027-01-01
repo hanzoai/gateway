@@ -18,9 +18,12 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -268,5 +271,106 @@ func assertAlike(t *testing.T, want int, got ...edgeResult) {
 		if e.status != got[0].status {
 			t.Errorf("TRANSPORTS DISAGREE: %s=%d %s=%d", got[0].name, got[0].status, e.name, e.status)
 		}
+	}
+}
+
+// TestTransportParity_HostProxy_RealtimeAudioPrefillVision drives identical
+// requests across BOTH the legacy gin edge (hostProxyMiddleware +
+// ProductionHeadersMiddleware) and the native zip edge (zipHostProxy) for all
+// realtime, voice, audio, chat prefill, and vision session endpoints, plus a
+// non-api.hanzo.ai host, and asserts both edges agree on status, forwarded
+// path, raw query string, OpenAI-Beta header, and backend CORS stripping.
+func TestTransportParity_HostProxy_RealtimeAudioPrefillVision(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "https://backend-cors-must-strip.example")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"method": r.Method,
+			"path":   r.URL.Path,
+			"query":  r.URL.RawQuery,
+			"beta":   r.Header.Get("OpenAI-Beta"),
+		})
+	}))
+	defer backend.Close()
+
+	ginSrv := newAPIEdge(t, backend.URL)
+	ginURL, err := url.Parse(ginSrv.URL)
+	if err != nil {
+		t.Fatalf("parse gin URL: %v", err)
+	}
+	zipAddr := newZipAPIEdge(t, backend.URL)
+
+	cases := []struct {
+		name   string
+		host   string
+		method string
+		target string
+		beta   string
+		want   int
+	}{
+		{"realtime_http", "api.hanzo.ai", http.MethodGet, "/v1/realtime?model=zen7&voice=lux_default", "realtime=v1", http.StatusOK},
+		{"voice_http", "api.hanzo.ai", http.MethodGet, "/v1/voice?model=zen7&voice=lux_default", "realtime=v1", http.StatusOK},
+		{"audio_speech", "api.hanzo.ai", http.MethodPost, "/v1/audio/speech", "", http.StatusOK},
+		{"audio_transcriptions", "api.hanzo.ai", http.MethodPost, "/v1/audio/transcriptions?language=en", "", http.StatusOK},
+		{"audio_catalog", "api.hanzo.ai", http.MethodGet, "/v1/audio/catalog", "", http.StatusOK},
+		{"audio_voices", "api.hanzo.ai", http.MethodGet, "/v1/audio/voices", "", http.StatusOK},
+		{"audio_voices_clone", "api.hanzo.ai", http.MethodPost, "/v1/audio/voices/clone", "", http.StatusOK},
+		{"audio_voices_id", "api.hanzo.ai", http.MethodDelete, "/v1/audio/voices/v_123", "", http.StatusOK},
+		{"chat_prefill", "api.hanzo.ai", http.MethodPost, "/v1/chat/prefill?model=zen7", "", http.StatusOK},
+		{"chat_prefill_id", "api.hanzo.ai", http.MethodGet, "/v1/chat/prefill/pf_123", "", http.StatusOK},
+		{"vision_sessions", "api.hanzo.ai", http.MethodPost, "/v1/vision/sessions?fps=2", "", http.StatusOK},
+		{"vision_sessions_id", "api.hanzo.ai", http.MethodDelete, "/v1/vision/sessions/vs_123", "", http.StatusOK},
+		{"non_api_host_unrouted", "example.com", http.MethodGet, "/v1/realtime?model=zen7", "", http.StatusNotFound},
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	callEdge := func(addr, host, method, target, beta string) (int, map[string]string, string) {
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader(`{}`)
+		}
+		req, reqErr := http.NewRequest(method, "http://"+addr+target, body)
+		if reqErr != nil {
+			t.Fatalf("new request: %v", reqErr)
+		}
+		req.Host = host
+		if beta != "" {
+			req.Header.Set("OpenAI-Beta", beta)
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			t.Fatalf("do %s %s via %s: %v", method, target, addr, doErr)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var echo map[string]string
+		if resp.StatusCode == http.StatusOK {
+			if unmarshalErr := json.Unmarshal(raw, &echo); unmarshalErr != nil {
+				t.Fatalf("decode echo %q: %v", raw, unmarshalErr)
+			}
+		}
+		return resp.StatusCode, echo, resp.Header.Get("Access-Control-Allow-Origin")
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gCode, gEcho, gACAO := callEdge(ginURL.Host, tc.host, tc.method, tc.target, tc.beta)
+			zCode, zEcho, zACAO := callEdge(zipAddr, tc.host, tc.method, tc.target, tc.beta)
+
+			if gCode != tc.want || zCode != tc.want {
+				t.Fatalf("status mismatch: gin=%d zip=%d want=%d", gCode, zCode, tc.want)
+			}
+			if gACAO != "" || zACAO != "" {
+				t.Fatalf("backend CORS leaked: gin=%q zip=%q", gACAO, zACAO)
+			}
+			if tc.want == http.StatusOK {
+				for _, k := range []string{"method", "path", "query", "beta"} {
+					if gEcho[k] != zEcho[k] {
+						t.Errorf("TRANSPORTS DISAGREE on %s: gin=%q zip=%q", k, gEcho[k], zEcho[k])
+					}
+				}
+			}
+		})
 	}
 }

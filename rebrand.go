@@ -17,7 +17,9 @@
 package gateway
 
 import (
+	"bufio"
 	"fmt"
+	"net"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -83,12 +85,13 @@ func ProductionHeadersMiddleware() gin.HandlerFunc {
 // WriteHeaderNow / Write / WriteString — before the response goes to the wire.
 type prodWriter struct {
 	gin.ResponseWriter
-	host    string
-	stamped bool
+	host     string
+	stamped  bool
+	hijacked bool
 }
 
 func (w *prodWriter) stamp() {
-	if w.stamped {
+	if w.stamped || w.hijacked {
 		return
 	}
 	w.stamped = true
@@ -124,7 +127,11 @@ func (w *prodWriter) stamp() {
 }
 
 func (w *prodWriter) WriteHeader(status int) {
-	w.stamp()
+	// Never stamp HTTP response posture headers on a 101 Switching Protocols
+	// upgrade; the wire is leaving HTTP for a raw protocol (e.g. WebSocket).
+	if status != http.StatusSwitchingProtocols {
+		w.stamp()
+	}
 	w.ResponseWriter.WriteHeader(status)
 }
 
@@ -143,12 +150,30 @@ func (w *prodWriter) WriteString(s string) (int, error) {
 	return w.ResponseWriter.WriteString(s)
 }
 
-// Flush covers the streaming/SSE path: a handler that Flushes before any
-// buffered write would otherwise reach the embedded writer's WriteHeaderNow
-// directly (Go embedding has no virtual dispatch), bypassing stamp(). Stamp
-// first so streamed responses carry the posture and shed the framework headers
-// too. (A hijacked connection — 101 websocket upgrade — carries no HTTP response
-// posture and is intentionally left unstamped.)
+// Hijack implements http.Hijacker for WebSocket (101 Switching Protocols) and
+// other protocol upgrades. Once hijacked, the connection leaves HTTP and
+// prodWriter must never stamp response headers or mutate the connection.
+func (w *prodWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, brw, err := w.ResponseWriter.Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+	return conn, brw, err
+}
+
+// Unwrap exposes the wrapped ResponseWriter to http.NewResponseController so
+// Go stdlib callers (EnableFullDuplex, deadline controls, Flusher/Hijacker
+// traversal) pass through prodWriter cleanly without buffering.
+func (w *prodWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// Flush covers the streaming/SSE and binary audio (audio/pcm, audio/wav) path:
+// a handler that Flushes before any buffered write would otherwise reach the
+// embedded writer's WriteHeaderNow directly (Go embedding has no virtual
+// dispatch), bypassing stamp(). Stamp first so streamed responses carry the
+// posture and shed the framework headers too. A hijacked connection (101
+// WebSocket upgrade) is left unstamped.
 func (w *prodWriter) Flush() {
 	w.stamp()
 	w.ResponseWriter.Flush()
@@ -157,3 +182,5 @@ func (w *prodWriter) Flush() {
 // Ensure interface compliance.
 var _ gin.ResponseWriter = (*prodWriter)(nil)
 var _ http.ResponseWriter = (*prodWriter)(nil)
+var _ http.Hijacker = (*prodWriter)(nil)
+var _ http.Flusher = (*prodWriter)(nil)

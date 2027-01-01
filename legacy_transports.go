@@ -185,78 +185,29 @@ func corsRecoveryHandler(originAllowed func(string) bool) gin.RecoveryFunc {
 }
 
 // hostProxyMiddleware routes a request to its backend by hostname and path
-// prefix, from the table routes.go compiled. WebSocket upgrades and streamed
-// responses work because this runs on net/http, which is why the table has no
-// zip transport — see the header of routes.go.
+// prefix, from the shared table routes.go compiled (the same [routeTable.resolve]
+// decision that [zipHostProxy] in zip_proxy.go uses on the native zip edge).
 func hostProxyMiddleware() gin.HandlerFunc {
-	// api.hanzo.ai routes /v1/* and /zap directly to cloud as-is.
-	// Cloud-api speaks /v1/* natively (no /api/ prefix), so no path rewrite.
-	// The target is overridable via GATEWAY_CLOUD_API_URL (operator/test) and
-	// defaults to the in-cluster cloud service. This is the HTTP relay to
-	// the real model backend (HIP-0106 cloud binary at :8000) — the proven
-	// completions path; the ZAP relay (build_app.go) is optional and is only
-	// needed when ingress speaks ZAP, never for HTTP serving.
+	// api.hanzo.ai routes /v1/* (including /v1/realtime, /v1/voice,
+	// /v1/audio/*, /v1/chat/prefill, /v1/vision/sessions) and /zap directly to
+	// cloud as-is. Cloud speaks /v1/* natively (no rewrite), and
+	// newPassthroughProxy preserves query strings, WebSocket 101 upgrades, and
+	// unbuffered audio/SSE streaming (FlushInterval = -1).
 	cloudAPITarget := cloudAPIURL()
 	apiPassthroughProxy := newPassthroughProxy(cloudAPITarget)
 
 	return func(c *gin.Context) {
-		host := strings.Split(c.Request.Host, ":")[0]
-		path := c.Request.URL.Path
-
-		// CORS headers are set by corsPreflightMiddleware (runs before this).
-		// No CORS handling needed here.
-
-		routes.mu.RLock()
-		redirects := routes.redirects
-		exactRoutes := routes.exactRoutes
-		subProxies := routes.subProxies
-		routes.mu.RUnlock()
-
-		// Host redirects (301 permanent).
-		if target, ok := redirects[host]; ok {
-			c.Redirect(301, target+path)
+		m, ok := routes.resolve(c.Request.Host, c.Request.URL.Path, cloudAPITarget, apiPassthroughProxy)
+		if !ok {
+			c.Next()
+			return
+		}
+		if m.redirect != "" {
+			c.Redirect(http.StatusMovedPermanently, m.redirect)
 			c.Abort()
 			return
 		}
-
-		// Unified cloud API hosts: forward EVERY path to cloud, unchanged
-		// (cloud speaks /v1/* natively — no rewrite). Stateless passthrough; cloud
-		// owns all routing.
-		if apiCloudHosts[host] {
-			apiPassthroughProxy.ServeHTTP(c.Writer, c.Request)
-			c.Abort()
-			return
-		}
-
-		// Exact host match.
-		if compiled, ok := exactRoutes[host]; ok {
-			for _, r := range compiled {
-				if strings.HasPrefix(path, r.prefix) {
-					r.proxy.ServeHTTP(c.Writer, c.Request)
-					c.Abort()
-					return
-				}
-			}
-		}
-
-		// Subdomain pattern match.
-		for _, sp := range subProxies {
-			if strings.Contains(host, sp.pattern) {
-				sp.proxy.ServeHTTP(c.Writer, c.Request)
-				c.Abort()
-				return
-			}
-		}
-
-		// Platform fallback hosts (hanzo.ai, hanzo.app, *.hanzo.app): when no
-		// explicit routes.yaml entry overrides them, forward straight to cloud
-		// preserving req.Host for host-based tenant routing.
-		if isCloudFallbackHost(host) {
-			apiPassthroughProxy.ServeHTTP(c.Writer, c.Request)
-			c.Abort()
-			return
-		}
-
-		c.Next()
+		m.proxy.ServeHTTP(c.Writer, c.Request)
+		c.Abort()
 	}
 }
